@@ -1,0 +1,1873 @@
+
+:root {
+    /* 颜色变量 */
+    --color-bg-primary: #000;
+    --color-bg-secondary: #000;
+    --color-bg-tertiary: #000;
+    --color-text-primary: #ddd;
+    --color-text-secondary: rgba(255,255,255,0.92);
+    --color-text-tertiary: rgba(255,255,255,0.72);
+    --color-text-quaternary: rgba(255,255,255,0.55);
+    --color-accent: #2aa9ff;
+    --color-accent-dark: #1e6fd1;
+    --color-border: rgba(255,255,255,0.08);
+    --color-border-light: rgba(255,255,255,0.10);
+    --color-bg-overlay: rgba(255,255,255,0.06);
+    --color-bg-overlay-hover: rgba(255,255,255,0.10);
+    --color-warning: #3cff00;
+    
+    /* 尺寸变量 */
+    --border-radius-sm: 2px;
+    --border-radius-md: 6px;
+    --border-radius-lg: 8px;
+    --spacing-xs: 6px;
+    --spacing-sm: 10px;
+    --spacing-md: 14px;
+    --spacing-lg: 16px;
+    --spacing-xl: 18px;
+    
+    /* 设备尺寸 */
+    --device-width: 3840;
+    --device-height: 2160;
+}
+
+* {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+    font-family: 'Segoe UI', Arial, sans-serif;
+}
+
+body {
+    background: var(--color-bg-primary);
+    color: var(--color-text-primary);
+    padding: 0;
+    margin: 0;
+    width: 100vw;
+    height: 100vh;
+    overflow: hidden;
+}
+
+.exit-btn {
+    position: fixed;
+    top: 12px;
+    right: 12px;          /* 从左上角移到右上角 */
+    left: auto;           /* 清除 left 定位 */
+    z-index: 99999;
+    width: 36px;          /* 稍缩小，避免过度遮挡 */
+    height: 36px;
+    border-radius: 50%;
+    border: 1px solid rgba(255,255,255,0.3);
+    background: #6c757d;  /* 灰色背景，替代原来的红褐色 */
+    color: #fff;
+    font-size: 20px;
+    font-weight: bold;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    line-height: 1;
+    transition: background 0.2s, transform 0.1s;
+}
+
+.exit-btn:hover {
+    background: #5a6268;  /* 悬停时稍深灰 */
+}
+
+.exit-btn:active {
+    transform: scale(0.96);
+}
+
+/* 新增：连接状态指示器（小圆圈） */
+.conn-status-indicator {
+    position: fixed;
+    left: 16px;
+    top: 16px;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background-color: #ff9800; /* 默认橙色（未连接） */
+    border: 1px solid rgba(255,255,255,0.4);
+    box-shadow: 0 0 4px rgba(0,0,0,0.3);
+    z-index: 99998;
+    transition: background-color 0.2s ease;
+    pointer-events: none;  /* 让点击穿透，避免干扰 */
+}
+
+.tablet-container {
+    width: 100vw;
+    height: 100vh;
+    background: #000;
+    border-radius: 0;
+    overflow: hidden;
+    box-shadow: none;
+    position: relative;
+    border: none;
+}
+
+.tablet-screen {
+    background: #000;
+    padding: 16px 18px;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+}
+
+/* 顶部导航栏：工作区切换(左) + Layouts/Custom 标签(中) */
+.top-nav {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    margin-bottom: 14px;
+    gap: 26px;
+    position: relative;
+    padding: 8px 0 10px;
+    border-bottom: 1px solid rgba(255,255,255,0.08);
+}
+
+.tab {
+    padding: 2px 6px;
+    background: transparent;
+    color: rgba(255,255,255,0.72);
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.3s;
+    font-size: 15px;
+    user-select: none;
+    position: relative;
+}
+
+.tab.active {
+    color: rgba(255,255,255,0.92);
+}
+
+.tab.active::after {
+    content: "";
+    position: absolute;
+    left: -6px;
+    right: -6px;
+    bottom: -10px;
+    height: 3px;
+    background: #2aa9ff;
+    border-radius: 2px;
+}
+
+/* Inputs 条（按视频：竖向Inputs标签 + 一排按钮） */
+.inputs-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 2px 0;
+    background: transparent;
+    min-height: 44px;
+}
+
+.inputs-label {
+    color: rgba(255,255,255,0.55);
+    font-weight: 600;
+    font-size: 12px;
+    padding: 0;
+    background: transparent;
+    border: 0;
+    min-width: auto;
+    text-align: center;
+    writing-mode: vertical-rl;
+    transform: rotate(180deg);
+    letter-spacing: 0.5px;
+}
+
+/* 顶部输入源区域 */
+.input-sources {
+    display: flex;
+    flex-wrap: nowrap;
+    gap: 10px;
+    padding: 0;
+    background: transparent;
+    border-radius: 0;
+    flex: 1;
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255,255,255,0.22) rgba(255,255,255,0.06);
+}
+.input-sources::-webkit-scrollbar { height: 8px; }
+.input-sources::-webkit-scrollbar-track { background: rgba(255,255,255,0.06); border-radius: 999px; }
+.input-sources::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.22); border-radius: 999px; }
+.input-sources::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.30); }
+
+.inputs-scroll-btn {
+    width: 34px;
+    height: 34px;
+    border-radius: 8px;
+    border: 1px solid rgba(255,255,255,0.10);
+    background: rgba(255,255,255,0.06);
+    color: rgba(255,255,255,0.80);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    user-select: none;
+}
+.inputs-scroll-btn:hover { background: rgba(255,255,255,0.10); }
+.inputs-scroll-btn:active { transform: translateY(1px); }
+
+.input-btn {
+    padding: 10px 12px;
+    background: #1e6fd1;
+    color: rgba(255,255,255,0.92);
+    border-radius: 2px;
+    font-weight: bold;
+    cursor: grab;
+    transition: all 0.2s;
+    font-size: 12px;
+    min-width: 92px;
+    height: 40px;
+    text-align: center;
+    position: relative;
+    user-select: none;
+    border: 1px solid rgba(255,255,255,0.10);
+}
+
+/* u9: Inputs 列表只显示名字（分辨率不在按钮上展示） */
+.input-btn .input-size { display: none !important; }
+
+.input-btn.gray {
+    background: #2a2a2a;
+    color: #cfcfcf;
+    border-color: #3a3a3a;
+}
+
+.input-btn:hover {
+    filter: brightness(1.05);
+}
+
+.input-btn.dragging {
+    opacity: 0.7;
+}
+
+/* 主内容区域 */
+.main-content {
+    display: flex;
+    gap: 14px;
+    flex: 1;
+    min-height: 0;
+}
+
+/* 全屏下让画布区域更稳定占满剩余空间 */
+.layout-editor {
+    min-width: 0;
+}
+
+/* 左侧模板区域 */
+.templates-section {
+    width: 190px;
+    background: transparent;
+    border-radius: 0;
+    padding: 0;
+    border: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.templates-panel {
+    background: transparent;
+    border: 1px solid rgba(255,255,255,0.10);
+    border-radius: 6px;
+    padding: 10px 10px 12px;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.templates-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 6px;
+    gap: 10px;
+}
+
+/* Reset左侧的小预览框（q1-q5左上角那块） */
+.template-mini {
+    width: 64px;
+    height: 34px;
+    border: 1px solid rgba(255,255,255,0.22);
+    border-radius: 4px;
+    position: relative;
+    opacity: 0.95;
+}
+
+.template-mini::before,
+.template-mini::after {
+    content: "";
+    position: absolute;
+    left: 8px;
+    right: 8px;
+    top: 8px;
+    bottom: 8px;
+    border: 1px solid rgba(255,255,255,0.60);
+}
+
+.template-mini::after {
+    border: 0;
+    border-left: 1px solid rgba(255,255,255,0.60);
+    left: 50%;
+    right: auto;
+    top: 8px;
+    bottom: 8px;
+}
+
+.templates-title {
+    color: rgba(255,255,255,0.60);
+    font-weight: 600;
+    font-size: 13px;
+    width: 100%;
+    text-align: center;
+}
+
+.reset-btn {
+    background: rgba(42,169,255,0.18);
+    color: rgba(255,255,255,0.92);
+    border: 1px solid rgba(42,169,255,0.45);
+    padding: 8px 14px;
+    border-radius: 8px;
+    font-size: 13px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.reset-btn::before {
+    content: "↻";
+    font-weight: 800;
+}
+
+.template-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 8px;
+    flex: 1;
+}
+
+.template-item {
+    background: transparent;
+    border: 0;
+    border-radius: 4px;
+    aspect-ratio: auto;
+    height: 70px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: all 0.2s;
+    padding: 5px;
+}
+
+.template-item:hover {
+    background: rgba(255,255,255,0.04);
+}
+
+.template-item.active {
+    outline: 2px solid rgba(42,169,255,0.85);
+    outline-offset: -2px;
+}
+
+.template-item svg {
+    width: 90%;
+    height: 90%;
+    stroke: rgba(255,255,255,0.85);
+    stroke-width: 1.4;
+    fill: none;
+}
+
+/* Custom 左侧：Layouts 列表（替代Templates） */
+.templates-layouts-list {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding-right: 4px;
+}
+
+.templates-layouts-list::-webkit-scrollbar {
+    width: 12px;
+}
+
+.templates-layouts-list::-webkit-scrollbar-thumb {
+    background: rgba(255,255,255,0.12);
+    border-radius: 999px;
+    border: 3px solid rgba(0,0,0,0.18);
+}
+
+.layout-item {
+    position: relative;
+    border: 1px solid rgba(255,255,255,0.10);
+    border-radius: 6px;
+    background: rgba(255,255,255,0.03);
+    padding: 10px;
+    cursor: pointer;
+}
+
+.layout-item.active {
+    box-shadow: 0 0 0 2px rgba(42,169,255,0.55) inset;
+    border-color: rgba(42,169,255,0.35);
+}
+
+.layout-item .layout-name {
+    color: rgba(255,255,255,0.75);
+    font-size: 12px;
+    font-weight: 600;
+    margin-bottom: 8px;
+}
+
+.layout-item .layout-thumb {
+    aspect-ratio: 16 / 9;
+    width: 100%;
+    height: auto;
+}
+
+/* Custom 左侧 layouts 列表：缩略图左上角显示 #id（u4） */
+.layout-item-idbar {
+    position: absolute;
+    top: 6px;
+    left: 6px;
+    padding: 3px 6px;
+    border-radius: 6px;
+    background: rgba(0,0,0,0.45);
+    border: 1px solid rgba(255,255,255,0.12);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    font-size: 11px;
+    font-weight: 700;
+    color: rgba(255,255,255,0.88);
+    letter-spacing: 0.02em;
+    pointer-events: none;
+}
+
+/* q3 视觉：Custom 左侧像模板列表（仅缩略图，无文字/#id） */
+.view-custom .layout-item .layout-name { display: none; }
+/* 现在需要显示卡片 id */
+.view-custom .layout-item-idbar { display: inline-flex; }
+.view-custom .templates-layouts-list { gap: 20px; }
+.view-custom .layout-item { padding: 8px; border-radius: 4px; }
+.view-custom .layout-item .layout-thumb {
+    aspect-ratio: 16 / 9;
+    width: 100%;
+    height: auto;
+}
+
+
+/* 中间布局编辑区域 */
+.layout-editor {
+    flex: 1;
+    background: transparent;
+    border-radius: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+/* 画布：外框 + 内框（q1-q5里有明显的双层边框/留白） */
+.layout-canvas {
+    background: transparent;
+    border-radius: 4px;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    position: relative;
+    overflow: hidden;
+    cursor: crosshair;
+    border: 2px solid rgba(255,255,255,0.10);
+}
+
+/* Custom 编辑区：缩小画布占用面积 */
+.view-custom .layout-canvas {
+    flex: 0 0 auto;
+    height: clamp(360px, 62vh, 620px);
+}
+
+.layout-canvas-inner {
+    position: absolute;
+    inset: 14px;
+    background: #0b0b0b;
+    border: 2px solid rgba(255,255,255,0.10);
+    border-radius: 2px;
+    overflow: hidden;
+    box-sizing: border-box; /* 关键：border 不参与内容尺寸换算误差 */
+}
+
+.layout-segment {
+    position: absolute;
+    border-radius: 3px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: white;
+    font-weight: bold;
+    font-size: 22px;
+    cursor: move;
+    transition: all 0.1s;
+    box-sizing: border-box;
+    padding: 5px;
+    text-align: center;
+    user-select: none;
+    box-shadow: inset 0 0 0 2px rgba(0,0,0,0.25);
+}
+
+.layout-segment.blue {
+    background: #1e6fd1;
+}
+
+.layout-segment.gray {
+    background: #6d7b80;
+}
+
+.layout-segment.selected {
+    border: 2px solid rgba(42,169,255,0.95);
+    box-shadow: 0 0 0 2px rgba(42,169,255,0.22) inset;
+}
+
+/* 段内角标：右下角小圆按钮（q1-q5里每个段右下角都有） */
+.layout-segment::after {
+    content: "";
+    position: absolute;
+    right: 6px;
+    bottom: 6px;
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, 0.35);
+    border: 1px solid rgba(255,255,255,0.25);
+    background-image:
+      linear-gradient(rgba(255,255,255,0.85), rgba(255,255,255,0.85)),
+      linear-gradient(rgba(255,255,255,0.85), rgba(255,255,255,0.85)),
+      linear-gradient(rgba(255,255,255,0.85), rgba(255,255,255,0.85)),
+      linear-gradient(rgba(255,255,255,0.85), rgba(255,255,255,0.85));
+    background-repeat: no-repeat;
+    background-size: 3px 3px, 3px 3px, 3px 3px, 3px 3px;
+    background-position: 6px 6px, 10px 6px, 6px 10px, 10px 10px;
+    pointer-events: none;
+}
+
+.layout-segment.conflict {
+    border: 2px solid #ff0000;
+    box-shadow: 0 0 10px rgba(255, 0, 0, 0.5);
+}
+
+/* 拖拽源悬停到段上时的高亮（用于“替换段输入源”的落点提示） */
+.layout-segment.drop-hover {
+    outline: 2px dashed #00ccff;
+    outline-offset: 0;
+}
+
+.segment-controls {
+    position: absolute;
+    display: none;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+}
+
+.layout-segment.selected .segment-controls {
+    display: block;
+}
+
+.control-point {
+    position: absolute;
+    width: 36px;
+    height: 36px;
+    background: rgba(42,169,255,0.95);
+    border: 4px solid rgba(255,255,255,0.70);
+    border-radius: 50%;
+    pointer-events: auto;
+    cursor: nwse-resize;
+    z-index: 10;
+    box-shadow: 0 0 0 2px rgba(0,0,0,0.25);
+}
+
+.control-point.top-left { top: -18px; left: -18px; }
+.control-point.top-right { top: -18px; right: -18px; }
+.control-point.bottom-left { bottom: -18px; left: -18px; }
+.control-point.bottom-right { bottom: -18px; right: -18px; }
+
+/* 8 个控制点（四角 + 四边中点） */
+.control-point.mid-top { top: -18px; left: 50%; transform: translateX(-50%); cursor: ns-resize; }
+.control-point.mid-bottom { bottom: -18px; left: 50%; transform: translateX(-50%); cursor: ns-resize; }
+.control-point.mid-left { left: -18px; top: 50%; transform: translateY(-50%); cursor: ew-resize; }
+.control-point.mid-right { right: -18px; top: 50%; transform: translateY(-50%); cursor: ew-resize; }
+
+/* 右侧操作区域 */
+.controls-section {
+    width: 56px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    align-items: center;
+}
+
+/* q3 比例：Custom 页面三栏占比/画布比例微调 */
+.view-custom .main-content { gap: 12px; }
+.view-custom .templates-section { width: 200px; }
+.view-custom .controls-section { width: 60px; }
+.view-custom .layout-editor { gap: 8px; }
+.view-custom .layout-canvas {
+    /* q3 中编辑画布不占满高度，底部留一定空间 */
+    height: clamp(320px, 58vh, 560px);
+    flex: 0 0 auto;
+}
+.view-custom .layout-canvas-inner {
+    /* 缩小内边距，让可编辑区域更接近 q3 观感 */
+    inset: 12px;
+}
+
+.view-custom .main-content {
+    display: grid;
+    grid-template-columns: 320px 1fr 160px; /* Layouts栏加宽(240→320)，编辑区相对缩小 */
+    grid-template-rows: auto 1fr;
+    gap: 8px; /* 减少间距 */
+    flex: 1 1 auto;       /* 让主区域吃满剩余高度 */
+    min-height: 0;        /* 允许 grid 第二行真正拉伸 */
+    height: auto;         /* 不再用负 margin 的“撑底”方式 */
+    margin-bottom: 0;
+}
+
+/* 左侧模板区域调整 */
+.view-custom .templates-section {
+    grid-column: 1;
+    grid-row: 1 / span 2;
+    width: 100%;
+    padding-bottom: 20px; /* 内部留白防止内容被遮挡 */
+}
+
+.view-custom .templates-panel {
+    padding: 8px; /* 减少内边距 */
+    gap: 6px;
+}
+
+.view-custom .templates-header {
+    margin-bottom: 4px;
+}
+
+.view-custom .template-mini {
+    width: 56px; /* 缩小预览框 */
+    height: 30px;
+}
+
+.view-custom .template-grid {
+    grid-template-columns: 1fr;
+    gap: 6px;
+}
+
+.view-custom .template-item {
+    height: 60px; /* 缩小模板项高度 */
+}
+
+/* 调整模板列表（替代Templates） */
+.view-custom .templates-layouts-list {
+    gap: 14px;
+}
+
+.view-custom .layout-item {
+    padding: 10px;
+    border-radius: 6px;
+}
+
+.view-custom .layout-item .layout-thumb {
+    min-height: 100px; /* 保证最小尺寸，随栏宽放大 */
+    aspect-ratio: 16 / 9;
+    width: 100%;
+    height: auto;
+}
+
+/* 中间编辑区域调整（Grid管理，不再需要 editor 容器） */
+.view-custom .layout-editor {
+    display: contents; /* 让子元素直接参与 grid 布局 */
+}
+
+/* 输入源区域调整 */
+.view-custom .inputs-bar {
+    grid-column: 2; /* 仅占用中间列 */
+    grid-row: 1;
+    width: 100%;
+    min-height: 152px;
+    padding: 0;
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    overflow: hidden; /* 防止内容溢出覆盖右侧按钮栏 */
+}
+
+.view-custom .inputs-label {
+    font-size: 22px !important;
+    font-weight: 800;
+}
+
+.view-custom .input-btn {
+    min-width: 160px;
+    height: 144px;
+    padding: 32px 20px;
+    font-size: 22px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 6px;
+    line-height: 1.05;
+}
+
+/* Inputs：显示“源内容信息”（IN口 + 分辨率/裁剪），不主显示 id/名字 */
+.view-custom .input-btn .input-main {
+    font-size: 22px;
+    font-weight: 900;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.view-custom .input-btn .input-id {
+    font-size: 22px;
+    font-weight: 750;
+    opacity: 0.70;
+    letter-spacing: 0.02em;
+}
+.view-custom .input-btn .input-sub {
+    font-size: 22px;
+    font-weight: 650;
+    opacity: 0.55;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.view-custom .inputs-scroll-btn {
+    width: 60px;
+    height: 120px;
+    font-size: 80px; /* 适度缩小图标，避免按钮过宽 */
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    line-height: 1;
+    text-align: center;
+    padding: 0;
+}
+
+/* 画布区域调整（编辑区随网格缩小） */
+.view-custom .layout-canvas {
+    grid-column: 2;
+    grid-row: 2;
+    width: 100%;
+    min-height: 0;
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
+    margin-bottom: 0; /* 确保占满 */
+    min-width: 0;
+    overflow: hidden; /* 防止画布阴影/内容溢出遮挡右侧 */
+    height: 100% !important;
+    max-height: none !important;
+    align-self: stretch;
+}
+
+/* 右侧操作区域调整（整合所有按钮） */
+.view-custom .controls-section {
+    grid-column: 3;
+    grid-row: 1 / span 2; /* 贯穿顶部和底部，完全独立于画布 */
+    width: 160px;
+    gap: 30px;
+    display: flex !important; /* 强制显示 */
+    flex-direction: column;
+    justify-content: center; /* 垂直居中所有按钮 */
+    align-items: center;
+    height: 100%;
+    padding-bottom: 40px;
+    position: relative;
+    z-index: 50; /* 确保不被 inputs/canvas 覆盖 */
+}
+
+.view-custom .control-btn {
+    width: 120px !important;
+    height: 120px !important;
+    border-radius: 12px;
+    display: flex !important;
+    align-items: center;
+    justify-content: center;
+}
+
+.view-custom .control-btn svg {
+    width: 60px !important;
+    height: 60px !important;
+}
+
+.view-custom .save-pill {
+    margin-top: 20px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+}
+
+.view-custom .save-circle {
+    width: 130px !important;
+    height: 130px !important;
+}
+
+.view-custom .save-circle svg {
+    width: 70px !important;
+    height: 70px !important;
+}
+
+.view-custom .save-label {
+    font-size: 32px !important;
+    margin-top: 12px;
+}
+
+.view-custom .templates-title {
+    font-size: 32px;
+    text-align: center;
+}
+
+.view-custom .tab {
+    font-size: 32px !important;
+    padding: 4px 20px !important;
+}
+
+.page-title {
+    font-size: 60px !important; /* 20px * 3 */
+}
+
+/* Layouts 与 Custom 视图统一字体 32px */
+.view-layouts .page-title {
+    font-size: 32px !important;
+}
+
+.view-layouts .set-default {
+    font-size: 32px;
+}
+
+.view-custom .layout-item-idbar {
+    font-size: 32px;
+}
+
+
+.control-btn {
+    width: 44px;
+    height: 44px;
+    background: rgba(255,255,255,0.06);
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: all 0.2s;
+    border: 1px solid rgba(255,255,255,0.10);
+}
+
+.control-btn:hover {
+    background: rgba(255,255,255,0.10);
+}
+
+.control-btn svg {
+    width: 22px;
+    height: 22px;
+    fill: rgba(255,255,255,0.70);
+}
+
+.control-btn.active {
+    background: rgba(42,169,255,0.20);
+    border-color: rgba(42,169,255,0.65);
+}
+
+.control-btn.active svg {
+    fill: rgba(255,255,255,0.92);
+}
+
+.save-pill {
+    margin-top: auto;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+}
+
+.save-circle {
+    width: 52px;
+    height: 52px;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.08);      /* 默认浅灰色半透明，无蓝色 */
+    border: 2px solid rgba(42, 169, 255, 0.45); /* 边框保留淡蓝色，但低调 */
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: all 0.1s ease;
+}
+
+/* 点击时的高亮效果 */
+.save-circle:active {
+    background: rgba(42, 169, 255, 0.35);       /* 点击时显示蓝色背景 */
+    border-color: rgba(42, 169, 255, 0.85);
+    transform: scale(0.96);                    /* 轻微缩小增加反馈 */
+}
+
+.save-circle svg {
+    width: 26px;
+    height: 26px;
+    fill: rgba(255,255,255,0.92);
+}
+
+.save-label {
+    color: rgba(255,255,255,0.55);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+/* 左侧垂直导航 */
+.vertical-nav {
+    position: absolute;
+    left: 10px;
+    top: 110px;
+    width: 56px;
+    height: 140px;
+    background: rgba(255,255,255,0.06);
+    border-radius: 28px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    z-index: 10;
+    border: 1px solid rgba(255,255,255,0.10);
+}
+
+.nav-btn {
+    width: 40px;
+    height: 40px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+}
+
+.nav-btn:hover {
+    background: #333;
+}
+
+.nav-btn svg {
+    width: 22px;
+    height: 22px;
+    fill: rgba(255,255,255,0.70);
+}
+
+.nav-btn.home svg {
+    width: 24px;
+    height: 24px;
+}
+
+/* 警告消息 */
+.warning-banner {
+    position: absolute;
+    top: 50px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: #2ecc71;
+    color: #333;
+    padding: 6px 15px;
+    border-radius: 5px;
+    font-weight: bold;
+    display: none;
+    z-index: 100;
+    font-size: 14px;
+}
+
+.warning-banner.success {
+    background: #2ecc71;
+    color: #fff;
+}
+
+.warning-banner.show {
+    display: block;
+}
+
+/* 成功提示（复用 warning-banner 容器） */
+.warning-banner.success {
+    background: #2ecc71;
+    color: #fff;
+}
+
+/* 模拟触摸效果 */
+.touch-effect {
+    position: absolute;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, 0.2);
+    transform: translate(-50%, -50%);
+    pointer-events: none;
+    z-index: 1000;
+}
+
+/* 旧浮动Save按钮已移除：视频里用右侧圆形Save */
+
+/* 拖拽预览 */
+.drag-preview {
+    position: fixed;
+    background: rgba(0, 102, 204, 0.7);
+    border: 2px dashed #fff;
+    pointer-events: none;
+    z-index: 1000;
+    display: none;
+    box-sizing: border-box;
+}
+
+/* 拖拽时的光标 */
+.dragging-cursor {
+    cursor: grabbing !important;
+}
+
+/* 避免“从Inputs拖拽时编辑区内容抖动/位置变化”：拖拽期间冻结编辑区动画 */
+body.dragging-mode .layout-segment {
+    transition: none !important;
+}
+
+body.dragging-mode .layout-canvas,
+body.dragging-mode .layout-canvas-inner {
+    transition: none !important;
+}
+
+/* 拖拽目标高亮 */
+.drop-target {
+    outline: 2px dashed #00ccff;
+}
+
+/* =========================
+   多页面流程（s1-s3 + Custom）
+   ========================= */
+.view {
+    display: none;
+    flex: 1;
+    min-height: 0;
+}
+
+.view.active {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+
+/* Custom 左上角：工作区切换按钮 */
+.view-custom {
+    position: relative; /* 让绝对定位基于 Custom 视图 */
+}
+.workspace-switcher {
+    display: flex;
+    gap: 10px;
+    padding: 6px 10px;
+    margin-right: 24px;
+    border-radius: 999px;
+    border: 1px solid rgba(255,255,255,0.12);
+    background: rgba(255,255,255,0.06);
+    backdrop-filter: blur(6px);
+    user-select: none;
+    pointer-events: auto; /* 需要点击切换 */
+}
+.workspace-switcher .ws-btn {
+    width: 52px;
+    height: 52px;
+    border-radius: 999px;
+    border: 1px solid rgba(255,255,255,0.14);
+    background: rgba(0,0,0,0.20);
+    color: rgba(255,255,255,0.86);
+    font-size: 20px;
+    font-weight: 800;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+.workspace-switcher .ws-btn:hover {
+    background: rgba(255,255,255,0.08);
+}
+.workspace-switcher .ws-btn.active {
+    background: rgba(42,169,255,0.22);
+    border-color: rgba(42,169,255,0.65);
+    color: rgba(255,255,255,0.95);
+}
+
+/* 通用顶部标题栏（s1-s3） */
+.page-header {
+    height: 54px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 14px;
+    border-bottom: 1px solid rgba(255,255,255,0.08);
+    background: rgba(0,0,0,0.15);
+}
+
+/* s1: 为右上角连接状态栏留空，避免与编辑按钮重叠 */
+.view-layouts .page-header {
+    padding-right: 160px;
+}
+
+.page-title {
+    flex: 1;
+    text-align: center;
+    color: rgba(255,255,255,0.85);
+    font-weight: 750;
+    letter-spacing: 0.2px;
+    font-size: 20px;
+}
+
+.back-btn {
+    width: 40px;
+    height: 40px;
+    border-radius: 8px;
+    border: 1px solid rgba(255,255,255,0.10);
+    background: rgba(255,255,255,0.06);
+    color: rgba(255,255,255,0.85);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+}
+
+.back-btn:hover {
+    background: rgba(255,255,255,0.10);
+}
+
+/* s2/s3：放大左上角返回按钮 */
+.view-filters .page-header,
+.view-matching .page-header {
+    height: 96px;       /* 给放大后的返回按钮留空间 */
+    padding: 0 20px;
+}
+
+.view-filters .back-btn,
+.view-matching .back-btn {
+    width: 80px;
+    height: 80px;
+    border-radius: 16px;
+    border-width: 2px;
+    font-size: 48px;    /* 放大 “‹” */
+    font-weight: 900;
+    line-height: 1;
+    margin-left: 52px;  /* 避开左上角退出按钮 */
+}
+
+.icon-btn {
+    width: 40px;
+    height: 40px;
+    border-radius: 8px;
+    border: 1px solid rgba(255,255,255,0.10);
+    background: rgba(255,255,255,0.06);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+}
+
+.icon-btn svg {
+    width: 20px;
+    height: 20px;
+    fill: rgba(42,169,255,0.85);
+}
+
+.icon-btn:hover {
+    background: rgba(255,255,255,0.10);
+}
+
+/* s1: Layouts 列表 */
+.layouts-body {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    /* 目标：缩略图更宽 + 首屏尽量显示6个（2列×3行） */
+    padding: 10px 12px 12px 12px;
+    overflow: hidden; /* 让内部 grid 自己滚动，fab 保持悬浮 */
+}
+
+.layouts-grid {
+    display: grid;
+    /* 一页 4 个：2列×2行，并让卡片更大 */
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    /* 间距增大一倍 */
+    --layouts-row-gap: 48px;
+    --layouts-col-gap: 48px;
+    gap: var(--layouts-row-gap) var(--layouts-col-gap);
+    /* 2行：用容器高度均分（扣掉1个row gap） */
+    /* 卡片整体缩小 10% */
+    grid-auto-rows: calc(((100% - (var(--layouts-row-gap) * 1)) / 2) * 0.9);
+    align-content: stretch;
+    height: 100%;
+    overflow: auto;
+    padding-right: 8px; /* 给右侧滑块留空间（稍收窄） */
+    scrollbar-width: auto; /* Firefox */
+    scrollbar-color: rgba(255,255,255,0.28) rgba(255,255,255,0.06);
+}
+
+/* u5: Layouts 网格滚动条（旁边滑动按钮/滑块） */
+.layouts-grid::-webkit-scrollbar {
+    width: 14px;
+}
+
+.layouts-grid::-webkit-scrollbar-track {
+    background: rgba(255,255,255,0.05);
+    border-radius: 999px;
+}
+
+.layouts-grid::-webkit-scrollbar-thumb {
+    background: rgba(255,255,255,0.22);
+    border-radius: 999px;
+    border: 2px solid rgba(0,0,0,0.18);
+}
+
+.layouts-grid::-webkit-scrollbar-thumb:hover {
+    background: rgba(255,255,255,0.30);
+}
+
+.layout-tile {
+    position: relative;
+    border: 1px solid rgba(255,255,255,0.10);
+    border-radius: 6px;
+    background: rgba(255,255,255,0.03);
+    padding: 10px;
+    cursor: pointer;
+}
+
+.layout-tile.selected {
+    box-shadow: 0 0 0 2px rgba(42,169,255,0.55) inset;
+    border-color: rgba(42,169,255,0.35);
+}
+
+.layout-tile .tile-name {
+    color: rgba(255,255,255,0.75);
+    font-size: 14px;
+    font-weight: 600;
+    margin-bottom: 8px;
+}
+
+.layout-thumb {
+    aspect-ratio: 16 / 9;
+    border-radius: 4px;
+    border: 1px solid rgba(255,255,255,0.08);
+    background: #0b0b0b;
+    position: relative;
+    overflow: hidden;
+}
+
+/* 仅 Large Display(s1) 的卡片：让缩略图吃满剩余高度（更大但仍保证 2×3） */
+.view-layouts .layout-tile {
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+}
+
+.view-layouts .layout-thumb {
+    aspect-ratio: 16 / 9;
+    width: 100%;
+    height: auto;
+}
+
+.layout-thumb .blk {
+    position: absolute;
+    border: 1px solid rgba(0,0,0,0.25);
+}
+
+.layout-thumb .blk.blue {
+    background: #1e6fd1;
+}
+
+.layout-thumb .blk.gray {
+    background: #6d7b80;
+}
+
+/* =========================
+   b2 风格：Layouts（Beacon Video Manager Demo）预览卡片
+   ========================= */
+.view-layouts .layout-tile {
+    border-radius: 12px;
+    background: rgba(255,255,255,0.035);
+    border: 1px solid rgba(255,255,255,0.12);
+    /* 顶部留出空间给 #id 与标题（右上角） */
+    padding: 56px 14px 14px;
+    box-shadow: 0 10px 26px rgba(0,0,0,0.35);
+}
+
+.view-layouts .layout-tile.selected {
+    border: 2px solid rgba(42,169,255,0.90);
+    box-shadow: 0 0 0 2px rgba(42,169,255,0.20) inset, 0 14px 34px rgba(0,0,0,0.40);
+}
+
+.view-layouts .layout-tile .tile-name {
+    /* 名称移到右上角，避免被预览遮挡 */
+    position: absolute;
+    top: 10px;
+    right: 12px;
+    left: 96px; /* 给左上角 #id 留空间 */
+    margin: 0;
+    text-align: right;
+    font-size: 32px;
+    font-weight: 850;
+    color: rgba(255,255,255,0.92);
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    z-index: 2; /* 确保在缩略图之上 */
+}
+
+/* b2/b1：左上角显示 #id（像图里一样） */
+.view-layouts .tile-idbar {
+    background: rgba(0,0,0,0.45);
+    border: 1px solid rgba(255,255,255,0.14);
+    padding: 6px 10px;
+    border-radius: 10px;
+}
+.view-layouts .tile-idtext {
+    display: inline-block;
+    font-size: 32px;
+    font-weight: 800;
+    color: rgba(255,255,255,0.90);
+}
+
+.view-layouts .layout-thumb {
+    border-radius: 10px;
+    border: 1px solid rgba(255,255,255,0.10);
+    background: rgba(0,0,0,0.35);
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,0.06);
+}
+
+/* 缩略图块颜色更接近 b2 */
+.view-layouts .layout-thumb .blk.blue { background: #1f74d6; }
+.view-layouts .layout-thumb .blk.gray { background: #6f6f6f; }
+.view-layouts .layout-thumb .blk { border-color: rgba(0,0,0,0.35); }
+
+/* =========================
+   Matching 卡片与 Layouts 一致
+   ========================= */
+.view-matching .layout-tile {
+    border-radius: 12px;
+    background: rgba(255,255,255,0.035);
+    border: 1px solid rgba(255,255,255,0.12);
+    padding: 56px 14px 14px;
+    box-shadow: 0 10px 26px rgba(0,0,0,0.35);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    height: 100%;
+}
+
+.view-matching .layout-tile.selected {
+    border: 2px solid rgba(42,169,255,0.90);
+    box-shadow: 0 0 0 2px rgba(42,169,255,0.20) inset, 0 14px 34px rgba(0,0,0,0.40);
+}
+
+.view-matching .layout-tile .tile-name {
+    position: absolute;
+    top: 10px;
+    right: 12px;
+    left: 96px;
+    margin: 0;
+    text-align: right;
+    font-size: 20px;
+    font-weight: 850;
+    color: rgba(255,255,255,0.92);
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.view-matching .layout-thumb {
+    flex: 1;
+    min-height: 0;
+    border-radius: 10px;
+    border: 1px solid rgba(255,255,255,0.10);
+    background: rgba(0,0,0,0.35);
+    box-shadow: inset 0 0 0 1px rgba(255,255,255,0.06);
+    aspect-ratio: 16 / 9;
+    width: 100%;
+    height: auto;
+}
+
+.view-matching .layout-thumb .blk.blue { background: #1f74d6; }
+.view-matching .layout-thumb .blk.gray { background: #6f6f6f; }
+.view-matching .layout-thumb .blk { border-color: rgba(0,0,0,0.35); }
+
+/* b1：右上角勾选更大、更像图里 */
+.view-matching .match-check {
+    top: 12px;
+    right: 12px;
+    width: 30px;
+    height: 30px;
+    accent-color: #2aa9ff;
+}
+
+/* Matching：左上角 #id 与 Layouts 一致 */
+.view-matching .tile-idtext {
+    font-size: 16px;
+    font-weight: 800;
+}
+
+/* s4: Layouts 卡片左上角显示 [active标记] + [id] */
+.tile-idbar {
+    position: absolute;
+    top: 8px;
+    left: 10px;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 8px;
+    border-radius: 6px;
+    background: rgba(0,0,0,0.45);
+    border: 1px solid rgba(255,255,255,0.12);
+    z-index: 4;
+    pointer-events: none;
+}
+
+/* Layouts 页：#id 放左上角，名称放右上角 */
+.view-layouts .tile-idbar {
+    left: 10px;
+    right: auto;
+    top: 10px;
+}
+
+.tile-active-mark {
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    background: rgba(42,169,255,0.35);
+    border: 2px solid rgba(42,169,255,0.90);
+}
+
+.tile-active-mark svg {
+    width: 12px;
+    height: 12px;
+    fill: rgba(255,255,255,0.95);
+}
+
+.layout-tile.default .tile-active-mark {
+    display: inline-flex;
+}
+
+.tile-idtext {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+    font-size: 12px;
+    font-weight: 700;
+    color: rgba(255,255,255,0.86);
+    letter-spacing: 0.02em;
+}
+
+.layout-tile .tile-x {
+    position: absolute;
+    top: -10px;
+    right: -10px;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    border: 2px solid rgba(255,255,255,0.85);
+    background: #0b0b0b;
+    color: rgba(255,255,255,0.9);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    font-weight: 800;
+    cursor: pointer;
+    z-index: 5;
+}
+
+.view-layouts.editing .layout-tile .tile-x {
+    display: inline-flex;
+}
+
+.set-default {
+    position: absolute;
+    left: 10px;
+    bottom: 10px;
+    display: none;
+    align-items: center;
+    gap: 8px;
+    background: rgba(0,0,0,0.45);
+    border: 1px solid rgba(255,255,255,0.15);
+    border-radius: 16px;
+    padding: 6px 10px;
+    color: rgba(255,255,255,0.85);
+    font-size: 12px;
+}
+
+.view-layouts.editing .layout-tile.selected .set-default {
+    display: inline-flex;
+}
+
+.set-default input {
+    width: 16px;
+    height: 16px;
+    accent-color: #2aa9ff;
+}
+
+.add-layout-fab {
+    position: absolute;
+    right: 24px;
+    bottom: 24px;
+    width: 120px;   /* 放大 Add Layout 按钮 */
+    height: 120px;
+    border-radius: 999px;
+    border: 0;
+    background: rgba(42,169,255,0.85);
+    box-shadow: 0 14px 32px rgba(0,0,0,0.40);
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.add-layout-fab svg {
+    width: 52px;
+    height: 52px;
+    fill: rgba(255,255,255,0.95);
+}
+
+.add-layout-label {
+    position: absolute;
+    right: 24px;
+    bottom: 6px;
+    color: rgba(42,169,255,0.80);
+    font-size: 32px;
+    font-weight: 700;
+    user-select: none;
+}
+
+/* s2: Input Filters */
+.filters-body {
+    flex: 1;
+    min-height: 0;
+    padding: 14px 16px 16px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.filters-grid {
+    flex: 1;
+    min-height: 0;
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+    align-content: start;
+}
+
+.filter-item {
+    position: relative;
+    height: 116px; /* 上下高度放大 2 倍 */
+    border-radius: 10px;
+    background: rgba(255,255,255,0.06);
+    border: 1px solid rgba(255,255,255,0.08);
+    color: rgba(255,255,255,0.78);
+    padding: 24px 18px 24px 88px; /* 上下 padding 放大 2 倍，并给更大的勾选框留空间 */
+    display: flex;
+    align-items: center;
+    font-weight: 600;
+    cursor: pointer;
+    user-select: none;
+    font-size: 24px; /* 选项文字更大（更贴近“双倍高度”） */
+}
+
+.filter-item input {
+    position: absolute;
+    left: 14px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 40px;  /* 勾选框放大 2 倍 */
+    height: 40px;
+    accent-color: #2aa9ff;
+}
+
+.filters-footer {
+    height: 54px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border-top: 1px solid rgba(255,255,255,0.08);
+    padding-top: 12px;
+}
+
+.link-btn {
+    background: transparent;
+    border: 0;
+    color: rgba(42,169,255,0.80);
+    font-weight: 600;
+    cursor: pointer;
+    padding: 0;
+}
+
+.filters-count {
+    color: rgba(255,255,255,0.55);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.primary-btn {
+    background: rgba(42,169,255,0.85);
+    border: 1px solid rgba(42,169,255,0.85);
+    color: rgba(255,255,255,0.95);
+    border-radius: 10px;
+    padding: 10px 14px;
+    font-weight: 700;
+    cursor: pointer;
+    min-width: 120px;
+    text-align: center;
+}
+
+/* s2: Filters - 放大 See result 按钮 */
+.view-filters .primary-btn#seeResultsBtn,
+.view-filters .primary-btn {
+    border-radius: 16px;
+    padding: 20px 28px;
+    min-width: 220px;
+    font-size: 22px;
+    font-weight: 800;
+}
+
+.view-filters .filters-footer {
+    height: auto;
+    padding-top: 16px;
+    padding-bottom: 12px;
+    align-items: center;
+    gap: 16px;
+}
+
+/* s3: Matching Layouts */
+.matching-body {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    padding: 10px 12px 12px 12px;
+    overflow: hidden;
+}
+
+.matching-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    --matching-row-gap: 48px;
+    --matching-col-gap: 48px;
+    gap: var(--matching-row-gap) var(--matching-col-gap);
+    grid-auto-rows: calc(((100% - (var(--matching-row-gap) * 1)) / 2) * 0.9);
+    align-content: stretch;
+    height: 100%;
+    overflow: auto;
+    padding-right: 8px;
+    scrollbar-width: auto;
+    scrollbar-color: rgba(255,255,255,0.28) rgba(255,255,255,0.06);
+}
+
+/* Matching 网格滚动条（让“下面内容”可见可滚） */
+.matching-grid::-webkit-scrollbar { width: 14px; }
+.matching-grid::-webkit-scrollbar-track { background: rgba(255,255,255,0.05); border-radius: 999px; }
+.matching-grid::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.22); border-radius: 999px; border: 2px solid rgba(0,0,0,0.18); }
+.matching-grid::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.30); }
+
+.match-check {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    width: 20px;
+    height: 20px;
+    accent-color: #2aa9ff;
+}
+
+.matching-save {
+    position: absolute;
+    right: 18px;
+    bottom: 18px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    z-index: 20;
+}
+
+/* s3: Matching Layouts 右下角按钮放大 */
+.view-matching .matching-save .save-circle {
+    width: 96px;
+    height: 96px;
+    border-width: 3px;
+}
+.view-matching .matching-save .save-circle svg {
+    width: 48px;
+    height: 48px;
+}
+.view-matching .matching-save .save-label {
+    font-size: 18px;
+    font-weight: 700;
+    color: rgba(255,255,255,0.78);
+}
+
+/* Matching 页面右下角按钮组水平排列 */
+.matching-save {
+    position: absolute;
+    right: 18px;
+    bottom: 18px;
+    display: flex;
+    flex-direction: row;
+    gap: 24px;
+    z-index: 20;
+}
+
+.action-group {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+}
+
+/* 保持原有放大样式（适配新结构） */
+.view-matching .matching-save .save-circle,
+.view-matching .matching-save .action-group .save-circle {
+    width: 96px;
+    height: 96px;
+    border-width: 3px;
+}
+
+.view-matching .matching-save .save-circle svg,
+.view-matching .matching-save .action-group .save-circle svg {
+    width: 48px;
+    height: 48px;
+}
+
+.view-matching .matching-save .save-label,
+.view-matching .matching-save .action-group .save-label {
+    font-size: 18px;
+    font-weight: 700;
+    color: rgba(255,255,255,0.78);
+}
+
+/* 设置按钮（齿轮） */
+.settings-btn {
+    position: fixed;
+    left: 48px;          /* 位于连接状态圆圈右侧（圆圈 left:16px，宽14px，间距18px） */
+    top: 14px;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    background: rgba(100, 100, 110, 0.75);
+    border: 1px solid rgba(255,255,255,0.3);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 99998;
+    transition: background 0.2s, transform 0.1s;
+    backdrop-filter: blur(2px);
+}
+
+.settings-btn:hover {
+    background: rgba(130, 130, 140, 0.85);
+}
+
+.settings-btn:active {
+    transform: scale(0.94);
+}
+
+.settings-btn svg {
+    width: 18px;
+    height: 18px;
+    fill: #fff;
+    opacity: 0.9;
+}
+
+/* 自定义设置对话框（双输入框） */
+.settings-dialog-overlay {
+    position: fixed;
+    left: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    background: rgba(0,0,0,0.55);
+    z-index: 100000;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+}
+
+.settings-dialog-panel {
+    width: min(400px, 90%);
+    background: #1e1f24;
+    color: #fff;
+    border: 1px solid rgba(255,255,255,0.2);
+    border-radius: 12px;
+    box-shadow: 0 20px 35px rgba(0,0,0,0.5);
+    padding: 20px;
+}
+
+.settings-dialog-title {
+    font-weight: 700;
+    font-size: 18px;
+    margin-bottom: 18px;
+    border-bottom: 1px solid rgba(255,255,255,0.15);
+    padding-bottom: 8px;
+}
+
+.settings-dialog-field {
+    margin-bottom: 18px;
+}
+
+.settings-dialog-field label {
+    display: block;
+    font-size: 13px;
+    font-weight: 500;
+    margin-bottom: 6px;
+    color: rgba(255,255,255,0.7);
+}
+
+.settings-dialog-field input {
+    width: 100%;
+    padding: 10px 12px;
+    background: #111217;
+    border: 1px solid rgba(255,255,255,0.2);
+    border-radius: 8px;
+    color: #fff;
+    font-size: 14px;
+    outline: none;
+    transition: border 0.2s;
+}
+
+.settings-dialog-field input:focus {
+    border-color: #2aa9ff;
+}
+
+.settings-dialog-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 12px;
+    margin-top: 20px;
+}
+
+.settings-dialog-actions button {
+    padding: 8px 18px;
+    border-radius: 8px;
+    border: none;
+    cursor: pointer;
+    font-weight: 600;
+    transition: 0.1s;
+}
+
+.settings-dialog-actions .cancel-btn {
+    background: rgba(255,255,255,0.1);
+    color: #ddd;
+}
+
+.settings-dialog-actions .cancel-btn:hover {
+    background: rgba(255,255,255,0.18);
+}
+
+.settings-dialog-actions .save-btn {
+    background: #2aa9ff;
+    color: #fff;
+}
+
+.settings-dialog-actions .save-btn:hover {
+    background: #1e8cdb;
+}

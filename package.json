@@ -1,0 +1,37 @@
+{
+    "name": "beacon-video-manager",
+    "version": "1.0.6",
+    "main": "main.js",
+    "scripts": {
+      "start": "electron .",
+      "dist": "electron-builder",
+      "dist:win": "electron-builder --win"
+    },
+    "devDependencies": {
+      "electron": "^28.3.3",
+      "electron-builder": "^24.13.3"
+    },
+    "build": {
+      "appId": "com.example.beaconvideomanager",
+      "productName": "Beacon Video Manager",
+      "files": [
+        "main.js",
+        "preload.js",
+        "src/**/*",
+        "package.json"
+      ],
+      "directories": {
+        "output": "release"
+      },
+      "win": {
+        "target": [
+          "nsis"
+        ]
+      },
+      "nsis": {
+        "oneClick": false,
+        "perMachine": false,
+        "allowToChangeInstallationDirectory": true
+      }
+    }
+  }

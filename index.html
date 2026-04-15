@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Beacon Video Manager Demo</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <button class="exit-btn" id="exitBtn" title="Exit">✕</button>
+    <div class="tablet-container">
+        <div class="tablet-screen">
+            <!-- s1: Layouts -->
+            <div class="view view-layouts active" data-view="layouts">
+                <div class="page-header">
+                    <div style="width:40px;"></div>
+                    <div class="page-title">Beacon Video Manager Demo</div>
+                    <button class="icon-btn" id="layoutsEditBtn" title="Edit">
+                        <svg viewBox="0 0 24 24">
+                            <path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zm2.92 2.83H5v-.92l9.06-9.06.92.92L5.92 20.08zM20.71 7.04a1.003 1.003 0 0 0 0-1.42L18.37 3.29a1.003 1.003 0 0 0-1.42 0l-1.83 1.83 3.75 3.75 1.84-1.83z"></path>
+                        </svg>
+                    </button>
+            </div>
+                <div class="layouts-body">
+                    <div class="layouts-grid" id="layoutsGrid"></div>
+                    <button class="add-layout-fab" id="addLayoutFab" title="Add Layout">
+                        <svg viewBox="0 0 24 24"><path d="M19 13H13v6h-2v-6H5v-2h6V5h2v6h6v2z"></path></svg>
+                    </button>
+                    <div class="add-layout-label">Add Layout</div>
+                    </div>
+                        </div>
+
+            <!-- s2: Input Filters -->
+            <div class="view view-filters" data-view="filters">
+                <div class="page-header">
+                    <button class="back-btn" id="filtersBackBtn" title="Back">‹</button>
+                    <div class="page-title">Input Filters</div>
+                    <div style="width:40px;"></div>
+                        </div>
+                <div class="filters-body">
+                    <div class="filters-grid" id="filtersGrid"></div>
+                    <div class="filters-footer">
+                        <button class="link-btn" id="filtersDeselectBtn">Deselect all</button>
+                        <div class="filters-count"><span id="matchingCount">0</span> matching layouts available</div>
+                        <button class="primary-btn" id="seeResultsBtn">See result ›</button>
+                        </div>
+                        </div>
+                        </div>
+
+            <!-- s3: Matching Layouts -->
+            <div class="view view-matching" data-view="matching">
+                <div class="page-header">
+                    <button class="back-btn" id="matchingBackBtn" title="Back">‹</button>
+                    <div class="page-title">Matching Layouts</div>
+                    <div style="width:40px;"></div>
+                        </div>
+                <div class="matching-body">
+                    <div class="matching-grid" id="matchingGrid"></div>
+                    <!-- 右下角仅保留 Create new 按钮 -->
+                    <div class="matching-save">
+                        <div class="action-group">
+                            <div class="save-circle" id="matchingCreateBtn" title="Create new layout">
+                                <svg viewBox="0 0 24 24"><path d="M19 13H13v6h-2v-6H5v-2h6V5h2v6h6v2z"></path></svg>
+                            </div>
+                            <div class="save-label">Create new</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Custom 编辑器（现有页面） -->
+            <div class="view view-custom" data-view="custom">
+                <!-- 顶部导航：工作区切换 + Layouts/Custom 标签 -->
+                <div class="top-nav">
+                    <div class="workspace-switcher" id="choSwitcher" aria-label="Output channel switcher">
+                        <button class="ws-btn" type="button" data-cho="1" title="Channel A">1</button>
+                        <button class="ws-btn" type="button" data-cho="2" title="Channel B">2</button>
+                        <button class="ws-btn" type="button" data-cho="3" title="Channel C">3</button>
+                    </div>
+                    <div class="tab">Layouts</div>
+                    <div class="tab active">Custom</div>
+                </div>
+                        
+                <!-- 警告消息 -->
+                <div class="warning-banner">
+                    <span>!</span> <span class="warn-msg">The desired display size is not sufficient</span>
+                        </div>
+                        
+                <!-- 主内容区域 -->
+                <div class="main-content">
+                    <!-- 左侧模板区域 -->
+                    <div class="templates-section">
+                        <div class="templates-panel">
+                    <div class="templates-title">Layouts</div>
+                    <div class="templates-layouts-list" id="templatesLayoutsList"></div>
+                            </div>
+                        </div>
+                        
+                    <!-- 中间布局编辑区域（改为 Grid 布局平铺） -->
+                    <div class="inputs-bar">
+                        <div class="inputs-label">Instances</div>
+                        <button class="inputs-scroll-btn" id="inputsScrollLeft" title="Scroll left">‹</button>
+                        <div class="input-sources" id="inputSources"></div>
+                        <button class="inputs-scroll-btn" id="inputsScrollRight" title="Scroll right">›</button>
+                    </div>
+                    <div class="layout-canvas">
+                        <div class="layout-canvas-inner"></div>
+                    </div>
+
+                    <div class="controls-section">
+                        <div class="control-btn" data-action="duplicate" title="Duplicate">
+                            <svg viewBox="0 0 24 24">
+                                <path d="M16 1H4c-1.1 0-2 .9-2 2v12h2V3h12V1zm4 4H8c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V7c0-1.1-.9-2-2-2zm0 16H8V7h12v14z"></path>
+                            </svg>
+                        </div>
+                        <div class="control-btn" data-action="delete" title="Delete">
+                            <svg viewBox="0 0 24 24">
+                                <path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"></path>
+                            </svg>
+                        </div>
+                        <!-- Save 按钮 -->
+                        <div class="save-pill">
+                            <div class="save-circle" data-action="save" title="Save">
+                                <svg viewBox="0 0 24 24">
+                                    <path d="M9 16.2L4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4L9 16.2z"></path>
+                                </svg>
+                            </div>
+                            <div class="save-label">Save</div>
+                        </div>
+                        <!-- 新增 Active 按钮 -->
+                        <div class="save-pill">
+                            <div class="save-circle" data-action="activate" title="Activate">
+                                <svg viewBox="0 0 24 24">
+                                    <path d="M12 2L3 5v6.5c0 5.5 4 9 9 9s9-3.5 9-9V5l-9-3zm0 2.2l7 2.3v4.5c0 4.2-3 7.5-7 7.5s-7-3.3-7-7.5V6.5l7-2.3z"/>
+                                </svg>
+                            </div>
+                            <div class="save-label">Activate</div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 拖拽预览（仅 Custom 使用） -->
+                <div class="drag-preview" id="dragPreview"></div>
+                <!-- 放置位置占位符（显示实际尺寸） -->
+                <div id="dropPlaceholder" style="position: fixed; pointer-events: none; display: none; border: 2px dashed #00ff00; background: rgba(0, 255, 0, 0.1); z-index: 999; box-sizing: border-box;"></div>
+            </div>
+
+            </div>
+        </div>
+            
+        <script src="runtime-utils.js"></script>
+        <script src="ui-utils.js"></script>
+        <script src="view-routing.js"></script>
+        <script src="connection-state.js"></script>
+        <script src="connection-init.js"></script>
+        <script src="layout-canvas.js"></script>
+        <script src="api-service.js"></script>
+        <script src="layout-parsers.js"></script>
+        <script src="layout-api.js"></script>
+        <script src="renderer.js"></script>
+</body>
+</html>
