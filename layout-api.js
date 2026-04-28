@@ -384,6 +384,10 @@
                 clearLayoutDebounceFor(layoutId, 'layout deleted');
                 return await raw.deleteLayout(layoutId, ...rest);
             }, (layoutId) => layoutId),
+
+            // 备份方法包装
+            createBackup: wrapWrite(raw.createBackup, (sourceId) => sourceId),
+            restoreFromBackup: wrapWrite(raw.restoreFromBackup, (targetId) => targetId),
         };
     }
 
@@ -614,29 +618,21 @@
                 const { parsed } = await requestParsed(
                     'GET',
                     '/layouts',
-                    { active: '1' },
+                    { active: '' },   // 与文档一致：?active
                     mergeRequestOptions(REQUEST_PROFILES.layoutsReadActive, requestOptions)
                 );
                 return normalizeLayoutJson(parsed);
             },
             setActiveLayout: async (layoutId, requestOptions) => {
-                // 尝试两种标准路径，不再添加 uid/cho
                 const attempts = [
-                    // 方式1：/layouts/{id}?active=1
+                    // 方式1：/layouts/{id}?active（active 不带值）
                     () => requestWithPolicy(
                         'PUT',
                         `/layouts/${layoutId}`,
-                        { active: '1' },
+                        { active: '' },   // 空字符串，URL 中显示为 ?active
                         mergeRequestOptions(REQUEST_PROFILES.layoutsWrite, requestOptions)
                     ),
-                    // 方式2：/layouts?active=1&id={id}
-                    () => requestWithPolicy(
-                        'PUT',
-                        `/layouts`,
-                        { active: '1', id: layoutId },
-                        mergeRequestOptions(REQUEST_PROFILES.layoutsWrite, requestOptions)
-                    ),
-                    // 方式3：/layouts?active&id={id}（无值）
+                    // 方式2：/layouts?active&id={id}
                     () => requestWithPolicy(
                         'PUT',
                         `/layouts`,
@@ -652,19 +648,14 @@
                     } catch (e) {
                         lastErr = e;
                         const status = getStatusFromError(e);
-                        if (status === 401 || status === 403) break; // 认证失败停止
-                        if (status !== 404) break;                  // 非404错误停止
-                        // 404 继续尝试下一种方式
+                        // 如果是认证错误直接停止，否则若状态不是 404 也停止（可能是不支持的参数）
+                        if (status === 401 || status === 403) break;
+                        if (status !== 404) break;
                     }
                 }
                 throw lastErr || new Error('setActiveLayout failed');
             },
             saveLayout: async (layout, requestOptions) => {
-                // 根据文档，保存布局应使用 PUT /layouts/{layoutId}?active=...&name=...
-                // 但 saveLayout 通常只保存当前编辑内容，不涉及激活或重命名。
-                // 这里保持原有实现（仅发送激活请求），但文档未明确单独保存布局的 API。
-                // 如果前端需要更新布局内容，应使用段级别的更新。
-                // 因此该函数可能不再需要，但保留以防有其他用途。
                 const payload = await requestWithPolicy(
                     'PUT',
                     `/layouts/${layout.id}`,
@@ -736,6 +727,25 @@
                 const payload = await requestWithPolicy(
                     'DELETE',
                     `/layouts/${layoutId}`,
+                    undefined,
+                    mergeRequestOptions(REQUEST_PROFILES.layoutsWrite, requestOptions)
+                );
+                return parseLayoutResponse(payload);
+            },
+            // 备份专用方法
+            createBackup: async (sourceId, name, requestOptions) => {
+                const payload = await requestWithPolicy(
+                    'POST',
+                    `/layouts/${sourceId}/copy`,
+                    { name },
+                    mergeRequestOptions(REQUEST_PROFILES.layoutsWrite, requestOptions)
+                );
+                return parseLayoutResponse(payload);
+            },
+            restoreFromBackup: async (targetId, backupId, requestOptions) => {
+                const payload = await requestWithPolicy(
+                    'PUT',
+                    `/layouts/${backupId}/copy/${targetId}`,
                     undefined,
                     mergeRequestOptions(REQUEST_PROFILES.layoutsWrite, requestOptions)
                 );

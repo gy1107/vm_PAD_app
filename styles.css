@@ -800,7 +800,7 @@ body {
 }
 
 .view-custom .save-pill {
-    margin-top: 20px;
+    margin-top: 100px;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -1585,12 +1585,20 @@ body.dragging-mode .layout-canvas-inner {
 }
 
 .filters-footer {
+    position: relative;   /* 使 z-index 生效 */
+    z-index: 10;          /* 提高层级 */
     height: 54px;
     display: flex;
     align-items: center;
     justify-content: space-between;
     border-top: 1px solid rgba(255,255,255,0.08);
     padding-top: 12px;
+}
+
+/* 按钮本身也可以再加一点层级（可选） */
+.primary-btn#seeResultsBtn {
+    position: relative;
+    z-index: 11;
 }
 
 .link-btn {
@@ -1871,3 +1879,4 @@ body.dragging-mode .layout-canvas-inner {
 .settings-dialog-actions .save-btn:hover {
     background: #1e8cdb;
 }
+

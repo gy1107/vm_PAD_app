@@ -129,9 +129,10 @@
                     const cand = { x: nx, y: ny, width: startRect.width, height: startRect.height };
 
                     setElFromURect(newSegment, cand);
+                    markCustomDirty();
                 };
 
-                const upHandler = async () => {
+                const upHandler = async (e) => {
                     if (isDragging) {
                         const finalRect = getURectFromEl(newSegment);
                         const hasConflict = otherSegs.some(seg => rectsOverlap(finalRect, getURectFromEl(seg)));
@@ -140,6 +141,17 @@
                             dollar.showWarning('Cannot place: overlaps with other segment');
                         } else {
                             markCustomDirty();
+                            const editedId = newSegment.getAttribute('data-segment-id');
+                            if (editedId) window.lastEditedSegmentId = editedId;
+                        }
+                        // ★ 如果是点击选择（无实际移动），也要记录，覆盖旧值
+                        const clientX = e.clientX !== undefined ? e.clientX : (e.changedTouches && e.changedTouches[0] ? e.changedTouches[0].clientX : startClientX);
+                        const clientY = e.clientY !== undefined ? e.clientY : (e.changedTouches && e.changedTouches[0] ? e.changedTouches[0].clientY : startClientY);
+                        const dx = clientX - startClientX;
+                        const dy = clientY - startClientY;
+                        if (Math.abs(dx) < 3 && Math.abs(dy) < 3) {
+                            const clickedId = newSegment.getAttribute('data-segment-id');
+                            if (clickedId) window.lastEditedSegmentId = clickedId;
                         }
                     }
                     isDragging = false;
@@ -230,9 +242,10 @@
 
                         const cand = { x: newLeft, y: newTop, width: newWidth, height: newHeight };
                         setElFromURect(newSegment, cand);
+                        markCustomDirty();
                     };
 
-                    const upHandler = async () => {
+                    const upHandler = async (e) => {
                         if (isResizing) {
                             const finalRect = getURectFromEl(newSegment);
                             const hasConflict = otherSegs.some(seg => rectsOverlap(finalRect, getURectFromEl(seg)));
@@ -241,6 +254,13 @@
                                 dollar.showWarning('Cannot place: overlaps with other segment');
                             } else {
                                 markCustomDirty();
+                                const editedId = newSegment.getAttribute('data-segment-id');
+                                if (editedId) window.lastEditedSegmentId = editedId;
+                            }
+                            // ★ 如果尺寸未变，视为点击选择
+                            if (Math.abs(finalRect.width - startRect.width) < 0.001 && Math.abs(finalRect.height - startRect.height) < 0.001) {
+                                const clickedId = newSegment.getAttribute('data-segment-id');
+                                if (clickedId) window.lastEditedSegmentId = clickedId;
                             }
                         }
                         isResizing = false;
@@ -321,6 +341,8 @@
 
         function renderLayout(layout, force = false) {
             if (!layout || !Number.isFinite(Number(layout.id))) return;
+            console.log(`[seg-debug] canvasRender | Layout #${layout.id} has ${(layout.segments||[]).length} segment(s)`);
+            
         
             const layoutId = layout.id;
             const segments = layout.segments || [];
@@ -335,6 +357,15 @@
         
             resetDragUI();
             const canvas = dollar.get('.layout-canvas-inner');
+            const currentSegmentIds = Array.from(canvas.children)
+                .filter(el => el.classList.contains('layout-segment'))
+                .map(el => el.getAttribute('data-segment-id'));
+            console.log(
+                '[render] Before update - canvas segment IDs:',
+                currentSegmentIds,
+                'Incoming layout segments:',
+                (layout.segments || []).map(s => s.id)
+            );
             const existingEls = new Map();
             Array.from(canvas.children).forEach(el => {
                 if (el.classList.contains('layout-segment')) {
@@ -347,7 +378,8 @@
                 const id = String(segment.id);
                 const existing = existingEls.get(id);
                 if (existing) {
-                    updateSegmentElement(existing, segment, segment.id === 2, force);
+                    // 原先为 segment.id === 2，改为 false（不选中任何段）
+                    updateSegmentElement(existing, segment, false, force);
                     existingEls.delete(id);
                 } else {
                     const segmentEl = buildSegmentElement({
@@ -356,7 +388,7 @@
                         instanceName: getInstanceName(segment.instance),
                         zoom: typeof segment.zoom === 'number' ? segment.zoom : 70,
                         uRect: normalizeSegmentRect(segment),
-                        selected: segment.id === 2,
+                        selected: false,  // 不再默认选中
                     });
                     canvas.appendChild(segmentEl);
                 }
@@ -863,6 +895,7 @@
             }
             seg.remove();
             invalidateSegmentsCache();
+            window.lastEditedSegmentId = null;   // 清除，防止恢复
         }
 
         async function duplicateSelectedSegment() {
@@ -881,7 +914,6 @@
             const segWidthPx = r.width * cw;
             const segHeightPx = r.height * ch;
 
-            // 基于段尺寸的偏移系数（优先向右、右下、右上，逐步增大）
             const offsetFactors = [
                 [ 1.2,  0.0], [ 1.2,  0.3], [ 1.2, -0.3],
                 [ 1.5,  0.0], [ 1.5,  0.5], [ 1.5, -0.5],

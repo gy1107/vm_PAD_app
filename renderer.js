@@ -27,11 +27,349 @@ const API_BASE = new URLSearchParams(location.search).get('apiBase')
     || DEFAULT_API_BASE;
 
 let currentApiBase = API_BASE;   // 当前实际使用的 API 地址，用于设置面板
+const APP_VERSION = '1.0.8';
+// 自动保存相关（节流）
+let autoSaveTimer = null;
+const AUTO_SAVE_THROTTLE_MS = 200; // 0 表示立即执行（编辑状态下）
+let autoSaveInProgress = false;
+let lastAutoSaveTime = 0;
+window.lastEditedSegmentId = null;   // 最后一次编辑操作的 segment id
+// 备份管理（固定备份布局）
+const FIXED_BACKUP_NAME = '__backup_layout__';  // 固定备份布局的名称
+let fixedBackupId = null;                       // 固定备份布局的 ID
+let backupLayoutId = null;                      // 当前正在编辑的布局 ID
+let hasManuallySaved = false;                   // 是否已手动点击 Save
+/**
+ * 输出当前布局的段数量（用于调试）
+ * @param {string} tag 日志标签
+ * @param {number} layoutId 布局 ID
+ * @param {Array|Map} segments 段数据（数组或 Map）
+ */
+function logSegmentCount(tag, layoutId, segments) {
+    const count = Array.isArray(segments) ? segments.length : (segments?.size ?? 0);
+    console.log(`[seg-debug] ${tag} | Layout #${layoutId} has ${count} segment(s)`);
+}
+/**
+ * 初始化固定备份布局（首次运行时创建）
+ */
+async function ensureFixedBackup() {
+    // 尝试从 localStorage 读取已保存的备份 ID
+    const savedId = localStorage.getItem('fixedBackupId');
+    if (savedId) {
+        try {
+            // 验证该布局是否存在
+            await api.getLayout(Number(savedId));
+            fixedBackupId = Number(savedId);
+            console.log(`[backup] Using existing fixed backup layout ${fixedBackupId}`);
+            return;
+        } catch (e) {
+            console.warn('[backup] Saved backup ID not found, will recreate');
+            localStorage.removeItem('fixedBackupId');
+        }
+    }
+
+    // 创建固定备份布局（从当前激活的布局复制）
+    try {
+        const layouts = await api.getLayouts();
+        if (layouts.length === 0) {
+            console.warn('[backup] No layouts available to create backup');
+            return;
+        }
+        const sourceId = appState.activeLayoutId || layouts[0].id;
+        const newBackup = await api.createBackup(sourceId, FIXED_BACKUP_NAME);
+        fixedBackupId = newBackup.id;
+        localStorage.setItem('fixedBackupId', String(fixedBackupId));
+        console.log(`[backup] Created fixed backup layout with ID ${fixedBackupId}`);
+    } catch (e) {
+        console.error('[backup] Failed to create fixed backup layout', e);
+        $.showWarning('Backup system unavailable, changes cannot be reverted', 3000, 'warn');
+    }
+}
+
+/**
+ * 取消当前的自动保存定时器
+ */
+function cancelAutoSaveTimer() {
+    if (autoSaveTimer) {
+        clearTimeout(autoSaveTimer);
+        autoSaveTimer = null;
+    }
+}
+
+/**
+ * 调度一次自动保存（节流）
+ */
+function scheduleAutoSave() {
+    if (!DEFER_PUT_UNTIL_SAVE) return;
+    if (!appState.customDirty) return;
+   
+    const now = Date.now();
+    const timeSinceLast = now - lastAutoSaveTime;
+    
+    if (timeSinceLast >= AUTO_SAVE_THROTTLE_MS) {
+        executeAutoSave();
+    } else {
+        cancelAutoSaveTimer();
+        autoSaveTimer = setTimeout(() => {
+            autoSaveTimer = null;
+            executeAutoSave();
+        }, AUTO_SAVE_THROTTLE_MS - timeSinceLast);
+    }
+}
+
+async function executeAutoSave() {
+    if (autoSaveInProgress) return;
+    if (!appState.customDirty) return;
+    
+    autoSaveInProgress = true;
+    try {
+        await commitCanvasEditsToDevice(currentLayoutId);
+        lastAutoSaveTime = Date.now();
+    } catch (e) {
+        handleApiError('autoSave', e, {
+            userMessage: 'Auto-save failed',
+            warningDuration: 2500
+        });
+    } finally {
+        autoSaveInProgress = false;
+        if (appState.customDirty) {
+            scheduleAutoSave();
+        }
+    }
+}
+/**
+ * 激活布局（带重试）
+ */
+async function applyLayoutAsActive(layoutId) {
+    if (!Number.isFinite(layoutId)) return;
+    return await runSingleFlight('applyLayoutAsActive', async () => {
+        const maxRetries = 2;          // 额外重试次数
+        let lastError;
+
+        for (let attempt = 0; attempt <= maxRetries; attempt++) {
+            try {
+                await api.setActiveLayout(layoutId);
+                lastError = null;
+                break;                 // 成功，退出循环
+            } catch (e) {
+                lastError = e;
+                if (attempt < maxRetries) {
+                    // 递增等待，给设备缓冲时间
+                    await sleep(500 * (attempt + 1));
+                }
+            }
+        }
+
+        if (lastError) {
+            handleApiError('layout.activate', lastError, {
+                userMessage: 'Activation failed: device rejected or auth failed',
+                warningDuration: 2500,
+            });
+            throw lastError;
+        }
+
+        // 验证激活结果
+        try {
+            const active = await api.getActiveLayout();
+            appState.activeLayoutId = active.id;
+            if (Number(active.id) !== Number(layoutId)) {
+                $.showWarning(`Activation did not take effect: current active layout is #${active.id}`);
+            } else {
+                $.showWarning('Layout activated', 2000, 'success');
+            }
+        } catch (e) {
+            // 如果验证失败，也认为是激活成功，避免流程中断
+            appState.activeLayoutId = layoutId;
+            handleApiError('layout.activate.verify', e, {
+                userMessage: 'Activation requested, but cannot verify current active layout',
+                warningDuration: 2500,
+                logLevel: 'warn',
+            });
+        }
+
+        // 更新当前布局 ID
+        if (Number.isFinite(appState.activeLayoutId)) {
+            currentLayoutId = appState.activeLayoutId;
+        } else {
+            currentLayoutId = layoutId;
+        }
+
+        // 刷新相关界面
+        if (appState.view === 'custom') {
+            await renderLayoutsTemplatesList();
+            scrollToLayoutInSidebar(currentLayoutId);
+        } else if (appState.view === 'layouts') {
+            await renderLayoutsPage();
+        }
+    });
+}
+/**
+ * 进入布局编辑（创建备份，带重试）
+ */
+async function enterLayoutWithBackup(layoutId) {
+    // 先退出前一个布局的编辑状态（内部会刷新画布）
+    if (backupLayoutId) {
+        await exitCurrentLayout();
+    }
+
+    // 确保固定备份布局存在
+    if (!fixedBackupId) {
+        await ensureFixedBackup();
+        if (!fixedBackupId) {
+            $.showWarning('Backup unavailable, edits are permanent', 2500, 'warn');
+            await applyLayoutAsActive(layoutId);
+            enableEditMode(true);
+            if (appState.view !== 'custom') showView('custom');
+            await enterCustomView({ skipTemplatesRefresh: true });
+            const layout = await api.getLayout(layoutId).catch(() => appState.layoutCache.get(layoutId));
+            if (layout) {
+                appState.layoutCache.set(layoutId, layout);
+                logSegmentCount('enterEdit', layoutId, layout.segments);
+                renderLayout(layout);
+            }
+            scheduleTemplatesRefresh();
+            return;
+        }
+    }
+
+    // 将当前布局内容覆盖到固定备份（最多重试两次）
+    let backupSuccess = false;
+    for (let attempt = 0; attempt <= 2; attempt++) {
+        try {
+            console.log(`[backup] Saving snapshot of layout ${layoutId} to fixed backup ${fixedBackupId} (attempt ${attempt + 1})`);
+            await api.restoreFromBackup(fixedBackupId, layoutId);
+            backupSuccess = true;
+            break;
+        } catch (e) {
+            if (attempt < 2) {
+                console.warn(`[backup] Backup attempt ${attempt + 1} failed, retrying in 300ms...`);
+                await sleep(300);
+            } else {
+                console.warn('[backup] Failed to update fixed backup, continuing without backup', e);
+                $.showWarning('Cannot create backup, changes will be permanent', 2000, 'warn');
+            }
+        }
+    }
+
+    // 激活布局
+    try {
+        await applyLayoutAsActive(layoutId);
+    } catch (e) {
+        handleApiError('enterLayout.activate', e, {
+            userMessage: 'Failed to activate layout, edit may still work',
+            warningDuration: 2500
+        });
+    }
+
+    backupLayoutId = layoutId;
+    hasManuallySaved = false;
+    enableEditMode(true);
+
+    if (appState.view !== 'custom') {
+        showView('custom');
+    }
+    await enterCustomView({ skipTemplatesRefresh: true });
+
+    // 强制从设备拉取最新数据，不使用旧缓存
+    let layout = null;
+    try {
+        layout = await api.getLayout(layoutId);
+        if (layout && Number.isFinite(layout.id)) {
+            appState.layoutCache.set(layoutId, layout);
+        }
+    } catch (e) {
+        console.warn('Failed to get fresh layout, using cache if available');
+        layout = appState.layoutCache.get(layoutId);
+    }
+    if (!layout) {
+        handleApiError('enterLayout.getLayout', new Error(`Layout ${layoutId} not found`), {
+            userMessage: 'Failed to load layout'
+        });
+        return;
+    }
+
+    renderLayout(layout);
+    scheduleTemplatesRefresh();
+    console.log(`[backup] Entered edit mode for layout ${layoutId}`);
+}
+/**
+ * 退出当前布局（恢复或删除备份，并刷新画布）
+ */
+/**
+ * 退出当前布局（恢复或删除备份，并刷新画布）
+ */
+async function exitCurrentLayout() {
+    const currentId = backupLayoutId;   // 当前正在编辑的布局 ID
+    if (!currentId) return;
+
+    if (!hasManuallySaved && fixedBackupId) {
+        try {
+            console.log(`[backup] Restoring layout ${currentId} from fixed backup ${fixedBackupId}`);
+            await api.restoreFromBackup(currentId, fixedBackupId);
+            $.showWarning('Changes discarded, layout restored', 2000, 'warn');
+
+            // ====== 关键：强制从设备拉取最新数据，清除所有缓存 ======
+            // 1. 清除布局缓存
+            appState.layoutCache.delete(currentId);
+            // 2. 重新获取设备端的真实布局
+            const freshLayout = await api.getLayout(currentId);
+            if (freshLayout && Number.isFinite(freshLayout.id)) {
+                appState.layoutCache.set(currentId, freshLayout);
+            }
+            // 3. 如果当前画布正在显示该布局，立即刷新画布
+            if (appState.view === 'custom' && currentLayoutId === currentId) {
+                const layout = appState.layoutCache.get(currentId) || freshLayout;
+                if (layout) {
+                    renderLayout(layout);
+                }
+            }
+            // =====================================================
+        } catch (e) {
+            handleApiError('exit.restore', e, {
+                userMessage: 'Failed to restore layout, changes may be permanent',
+                warningDuration: 4000
+            });
+        }
+    } else if (hasManuallySaved) {
+        console.log(`[backup] Manual save confirmed, keeping changes`);
+        // 即使手动保存，也刷新一次缓存，确保数据一致
+        try {
+            const freshLayout = await api.getLayout(currentId);
+            if (freshLayout && Number.isFinite(freshLayout.id)) {
+                appState.layoutCache.set(currentId, freshLayout);
+                if (appState.view === 'custom' && currentLayoutId === currentId) {
+                    renderLayout(freshLayout);
+                }
+            }
+        } catch (e) {
+            debugWarn('Failed to refresh layout after manual save', e);
+        }
+    }
+
+    // ========== 新增：退出时清理当前布局的基线和画布 ==========
+    customBaselineByLayoutId.delete(currentId);
+    // 清空画布上的所有段，避免残留幽灵元素
+    const canvas = $.get('.layout-canvas-inner');
+    if (canvas) {
+        canvas.querySelectorAll('.layout-segment').forEach(el => el.remove());
+        invalidateSegmentsCache();
+    }
+    // ==========================================================
+
+    backupLayoutId = null;
+    hasManuallySaved = false;
+    enableEditMode(false);
+}
+function enableEditMode(enabled) {
+    const saveBtn = $.get('.view-custom .save-circle[data-action="save"]');
+    if (saveBtn) {
+        saveBtn.style.pointerEvents = enabled ? 'auto' : 'none';
+        saveBtn.style.opacity = enabled ? '1' : '0.5';
+    }
+}
 
 /**
  * 从完整 API Base URL 中解析出 IP 和端口
- * @param {string} baseUrl 例如 "http://10.1.1.102:8081/api"
- * @returns {{host: string, port: string}}
  */
 function parseHostPortFromBase(baseUrl) {
     try {
@@ -44,12 +382,6 @@ function parseHostPortFromBase(baseUrl) {
     }
 }
 
-/**
- * 根据主机和端口构建设备 API Base URL
- * @param {string} host IP地址
- * @param {string} port 端口号
- * @returns {string}
- */
 function buildApiBase(host, port) {
     const cleanHost = String(host).trim();
     const cleanPort = String(port).trim().replace(/\D/g, '');
@@ -57,27 +389,20 @@ function buildApiBase(host, port) {
     return `http://${cleanHost}:${finalPort}/api`;
 }
 
-/**
- * 更新全局 API_BASE 并重新初始化所有依赖
- */
 async function updateApiBase(newBase) {
     if (newBase === currentApiBase) return;
     currentApiBase = newBase;
-    // 保存到 localStorage
     localStorage.setItem('ldApiBase', newBase);
     
-    // 取消所有在途请求（如果有 abortControllers）
     if (apiRaw && apiRaw._abortControllers) {
         Object.values(apiRaw._abortControllers).forEach(ctrl => {
             try { ctrl.abort(); } catch (_) {}
         });
     }
     
-    // 重新创建真实 API 和缓存 API
     apiRaw = createRealApi();
     api = createCachedApi(apiRaw, { getCho: () => String(choState.cho || '') });
     
-    // 重新包装写队列（因为 api 对象已改变）
     api = {
         ...api,
         addSegment: withQueue(api.addSegment.bind(api), (layoutId) => layoutId),
@@ -91,7 +416,6 @@ async function updateApiBase(newBase) {
         deleteLayout: withQueue(api.deleteLayout.bind(api), (layoutId) => layoutId),
     };
     
-    // 清空应用状态缓存
     appState.layouts = [];
     appState.instances = [];
     appState.inputs = [];
@@ -99,7 +423,6 @@ async function updateApiBase(newBase) {
     customBaselineByLayoutId.clear();
     appState.customDirty = false;
     
-    // 重新初始化连接（会触发新的 initLayouts）
     try {
         await initLayouts();
         await rerenderCurrentView();
@@ -119,16 +442,13 @@ const authState = {
 if (!sessionStorage.getItem('ldBasicAuth')) {
     sessionStorage.setItem('ldBasicAuth', authState.basic);
 }
+
 // =========================
 // 心跳与变更检测（cflag）
 // =========================
 let heartbeatInterval = null;
 let lastCflag = null;
 
-/**
- * 获取当前 cflag（变更标记）
- * @returns {Promise<number|null>}
- */
 async function fetchCflag() {
     try {
         const url = buildUrl('/heartbeat');
@@ -144,10 +464,6 @@ async function fetchCflag() {
     }
 }
 
-/**
- * 启动心跳轮询（建议 5 秒一次）
- * @param {Function} onDataChanged 当 cflag 变化时的回调
- */
 function startHeartbeat(onDataChanged, intervalMs = 5000) {
     if (heartbeatInterval) clearInterval(heartbeatInterval);
     heartbeatInterval = setInterval(async () => {
@@ -166,47 +482,38 @@ function stopHeartbeat() {
         heartbeatInterval = null;
     }
 }
+
 // =========================
-// 输出通道（cho）：左上角 1/2/3 切换，对应 A/B/C
+// 输出通道（cho）
 // =========================
 const choState = {
     cho: sessionStorage.getItem('ldCho') || '2',
 };
 if (!sessionStorage.getItem('ldCho')) sessionStorage.setItem('ldCho', choState.cho);
 
-// 校验 cho 是否合法，不合法则重置为 '2'
 if (!['1', '2', '3'].includes(choState.cho)) {
     console.warn(`Invalid cho "${choState.cho}" in storage, resetting to "2".`);
     choState.cho = '2';
     sessionStorage.setItem('ldCho', '2');
 }
-/**
- * 给任意请求 query 附加当前 cho（返回新对象，不修改入参）
- * @param {Record<string, any>=} query
- */
+
 function withChoQuery(query) {
     const q = Object.assign({}, query || {});
     if (choState.cho) q.cho = String(choState.cho);
     return q;
 }
 
-
-/**
- * 构建完整 URL，自动添加 cho 参数
- */
 function buildUrl(path, query) {
     const rel = String(path || '').replace(/^\/+/, '');
     const base = API_BASE.endsWith('/') ? API_BASE : (API_BASE + '/');
     const url = new URL(rel, base);
 
-    // 强制添加 cho（如果存在且有效）
     if (choState.cho && ['1', '2', '3'].includes(choState.cho)) {
         url.searchParams.set('cho', String(choState.cho));
     } else {
         console.warn('buildUrl: choState.cho is invalid or missing', choState.cho);
     }
 
-    // 添加其他查询参数（避免重复添加 cho）
     const finalQuery = withChoQuery(query);
     Object.entries(finalQuery).forEach(([k, v]) => {
         if (k === 'cho') return;
@@ -216,8 +523,7 @@ function buildUrl(path, query) {
 
     return url.toString();
 }
-// 添加设置输出通道的函数（带合法性校验）
-// 设置输出通道（仅前端状态更新，不调用设备API）
+
 async function setCho(cho) {
     const newCho = String(cho);
     if (!['1', '2', '3'].includes(newCho)) {
@@ -225,19 +531,16 @@ async function setCho(cho) {
         return false;
     }
 
-    // 仅更新本地状态
     choState.cho = newCho;
     sessionStorage.setItem('ldCho', choState.cho);
     console.log(`Output channel switched to ${choState.cho}`);
 
-    // 更新UI按钮active状态
     const btns = document.querySelectorAll('#choSwitcher .ws-btn');
     btns.forEach(btn => {
         const id = btn.getAttribute('data-cho');
         btn.classList.toggle('active', String(id) === String(choState.cho));
     });
 
-    // 触发数据重载（所有请求将自动携带新的 cho 参数）
     await scheduleChoReload();
     return true;
 }
@@ -246,14 +549,12 @@ function getCurrentCho() {
     return choState.cho;
 }
 
-// 在 DOMContentLoaded 中不再需要调用 getCurrentCho 初始化，因为已经使用 localStorage 值
 document.addEventListener('DOMContentLoaded', async () => {
     setupEventListeners();
 
-    // 注意：不再调用 getCurrentCho()，直接使用 choState.cho 已经初始化
-
     try {
         await initLayouts();
+        await ensureFixedBackup();  // 新增：初始化固定备份布局
     } catch (_) {
         return;
     }
@@ -320,7 +621,7 @@ const nextLayoutDetailReqToken = () => {
 const isLatestLayoutDetailReqToken = (token) => Number(token) === Number(latestLayoutDetailReqToken);
 
 // =========================
-// 常量定义（避免重复硬编码）
+// 常量定义
 // =========================
 const CONSTANTS = {
     SCALE_20P: 0.30,
@@ -332,7 +633,6 @@ const CONSTANTS = {
     SEGMENTS_CACHE_TTL: 1000,
 };
 
-// 页面可见性
 let APP_PAUSED = false;
 document.addEventListener('visibilitychange', () => {
     APP_PAUSED = document.hidden;
@@ -378,7 +678,7 @@ const scheduleChoReload = debounce(async () => {
 }, 250);
 
 // =========================
-// UI/错误处理工具（使用 Utils）
+// UI/错误处理工具
 // =========================
 const $ = createDollarUtil();
 const ui = createDialogApi();
@@ -389,7 +689,7 @@ const handleApiError = createHandleApiError({
 });
 
 // =========================
-// API 请求基础层（限流 + 鉴权重试）
+// API 请求基础层
 // =========================
 const apiService = window.ApiService;
 if (!apiService || typeof apiService.createRequestClient !== 'function') {
@@ -411,7 +711,7 @@ const {
         metadata: 2,
     },
     timeoutMs: 5000,
-    getUrl: (path, query) => buildUrl(path, query), // 不再使用 withChoQuery
+    getUrl: (path, query) => buildUrl(path, query),
     getAuthHeader,
     askCredentials: async () => {
         const user = await ui.prompt('Basic Auth required. Enter username:', { title: 'Authentication' });
@@ -427,7 +727,7 @@ const {
 });
 
 // =========================
-// Layout API 组装层（从 LayoutApi 获取）
+// Layout API 组装层
 // =========================
 const layoutApi = window.LayoutApi;
 if (!layoutApi) {
@@ -444,7 +744,7 @@ let apiRaw = createRealApi();
 let api = createCachedApi(apiRaw, { getCho: () => String(choState.cho || '') });
 
 // =========================
-// 写操作队列（确保对同一布局的写操作串行）
+// 写操作队列
 // =========================
 const writeQueue = new Map();
 
@@ -662,6 +962,7 @@ const appState = {
 
 function markCustomDirty() {
     appState.customDirty = true;
+    scheduleAutoSave();
 }
 
 function allocTempSegmentId() {
@@ -697,7 +998,9 @@ async function commitCanvasEditsToDevice(layoutId) {
     const lid = Number(layoutId);
     if (!Number.isFinite(lid)) return;
 
-    // 检查 cflag，确保数据未被外部修改
+    cancelAutoSaveTimer();
+
+    // 可选：检查外部变更
     const currentCflag = await fetchCflag();
     if (currentCflag !== null && lastCflag !== null && currentCflag !== lastCflag) {
         console.warn('[save] Data changed externally, refreshing layout and aborting save');
@@ -711,9 +1014,9 @@ async function commitCanvasEditsToDevice(layoutId) {
         : api.updateSegment.bind(api);
 
     const failed = { deletes: [], updates: [], adds: [] };
-    const OPERATION_DELAY_MS = 50;
+    const OPERATION_DELAY_MS = 300;
 
-    // 1. 刷新基线（获取保存前的画布状态）
+    // 先获取设备最新布局，作为可靠的基线
     let freshLayout;
     try {
         freshLayout = await api.getLayout(lid);
@@ -726,33 +1029,44 @@ async function commitCanvasEditsToDevice(layoutId) {
         });
     }
 
-    const baseline = customBaselineByLayoutId.get(lid) || new Map();
+    // 基线使用 let，以便删除后更新
+    let baseline = customBaselineByLayoutId.get(lid) || new Map();
     const cur = snapshotCanvasSegmentsDev();
     const curReal = new Map(cur.filter(s => Number.isFinite(s.id) && s.id >= 0).map(s => [s.id, s]));
     const curTemp = cur.filter(s => Number.isFinite(s.id) && s.id < 0);
 
     console.log(`[save] Baseline: ${baseline.size} segments, Canvas real: ${curReal.size}, temp: ${curTemp.length}`);
 
-    // 辅助：带重试的执行函数
+    // ========== 智能重试函数 ==========
     const withRetry = async (fn, context, id) => {
-        const attempts = 3;
-        const baseDelay = 100;
-        for (let attempt = 1; attempt <= attempts; attempt++) {
+        let lastErr;
+        for (let attempt = 1; attempt <= 3; attempt++) {
             try {
                 const result = await fn();
                 console.log(`[save] ${context} ${id} succeeded on attempt ${attempt}`);
                 return result;
             } catch (err) {
+                lastErr = err;
                 const status = getHttpStatusFromError(err);
-                console.warn(`[save] ${context} ${id} failed attempt ${attempt}/${attempts}, status: ${status}, error: ${err.message || err}`);
-                if (attempt === attempts) throw err;
-                const delay = baseDelay * Math.pow(1.5, attempt - 1);
-                await sleep(delay);
+                if (status === 404) {
+                    console.warn(`[save] ${context} ${id} got 404, aborting retries`);
+                    throw err;
+                }
+                if (status === 400 && attempt >= 2) {
+                    console.warn(`[save] ${context} ${id} 400 persisted, aborting retries`);
+                    throw err;
+                }
+                console.warn(`[save] ${context} ${id} failed attempt ${attempt}/3, status: ${status}, error: ${err.message || err}`);
+                if (attempt < 3) {
+                    const delay = 100 * Math.pow(1.5, attempt - 1);
+                    await sleep(delay);
+                }
             }
         }
+        throw lastErr;
     };
 
-    // ========== 删除：每次删除前重新解析当前ID（应对设备重排） ==========
+    // ========== 删除 ==========
     const toDeleteLegacyIds = Array.from(baseline.keys()).filter(id => !curReal.has(id));
     console.log(`[save] Segments to delete (legacy IDs): ${toDeleteLegacyIds.join(',')}`);
 
@@ -772,60 +1086,86 @@ async function commitCanvasEditsToDevice(layoutId) {
     deleteCandidates.sort((a, b) => b.legacyId - a.legacyId);
 
     for (const candidate of deleteCandidates) {
-        let currentDeviceLayout;
-        try {
-            currentDeviceLayout = await api.getLayout(lid);
-        } catch (e) {
-            console.warn(`[save] Failed to fetch device layout before deleting legacy ${candidate.legacyId}, skipping.`);
-            continue;
-        }
-
-        const matchedSeg = (currentDeviceLayout.segments || []).find(seg =>
-            Math.abs(seg.x - candidate.x) < 0.5 &&
-            Math.abs(seg.y - candidate.y) < 0.5 &&
-            Math.abs(seg.width - candidate.width) < 0.5 &&
-            Math.abs(seg.height - candidate.height) < 0.5 &&
-            Number(seg.instance) === Number(candidate.instance)
-        );
-
-        if (!matchedSeg) {
-            console.warn(`[save] Segment legacy ${candidate.legacyId} not found on device (may already be deleted).`);
-            continue;
-        }
-
-        const currentId = matchedSeg.id;
-        console.log(`[save] Deleting legacy ${candidate.legacyId} -> current ID ${currentId}`);
-
+        const targetId = candidate.legacyId;
         let deleteSuccess = false;
         let lastError = null;
-        for (let outerAttempt = 1; outerAttempt <= 2; outerAttempt++) {
-            try {
-                await api.deleteSegment(lid, currentId);
-                console.log(`[save] Delete segment ${currentId} succeeded on attempt ${outerAttempt}`);
+
+        try {
+            await api.deleteSegment(lid, targetId);
+            console.log(`[save] Deleted segment ${targetId} directly by legacyId`);
+            deleteSuccess = true;
+        } catch (err) {
+            const status = getHttpStatusFromError(err);
+            if (status === 404) {
+                console.log(`[save] Segment ${targetId} already deleted on device`);
                 deleteSuccess = true;
-                break;
-            } catch (err) {
-                const status = getHttpStatusFromError(err);
-                if (status === 404) {
-                    console.warn(`[save] Segment ${currentId} not found (404), skipping.`);
-                    deleteSuccess = true;
-                    break;
+            } else {
+                console.warn(`[save] Segment ${targetId} not deleted, trying coordinate match...`);
+                let currentDeviceLayout;
+                try {
+                    currentDeviceLayout = await api.getLayout(lid);
+                } catch (e) {
+                    console.warn(`[save] Failed to fetch device layout for coordinate match, skipping.`);
+                    lastError = err;
+                    deleteSuccess = false;
                 }
-                lastError = err;
-                console.warn(`[save] Delete segment ${currentId} attempt ${outerAttempt} failed:`, err.message);
-                if (outerAttempt < 2) await sleep(300);
+                if (currentDeviceLayout) {
+                    const matchedSeg = (currentDeviceLayout.segments || []).find(seg =>
+                        Math.abs(seg.x - candidate.x) < 0.5 &&
+                        Math.abs(seg.y - candidate.y) < 0.5 &&
+                        Math.abs(seg.width - candidate.width) < 0.5 &&
+                        Math.abs(seg.height - candidate.height) < 0.5 &&
+                        Number(seg.instance) === Number(candidate.instance)
+                    );
+                    if (matchedSeg) {
+                        try {
+                            await api.deleteSegment(lid, matchedSeg.id);
+                            console.log(`[save] Deleted segment ${matchedSeg.id} by coordinate match (legacy ${targetId})`);
+                            deleteSuccess = true;
+                        } catch (e2) {
+                            lastError = e2;
+                            deleteSuccess = false;
+                        }
+                    } else {
+                        console.warn(`[save] Coordinate match failed for legacy ${targetId}, treating as gone.`);
+                        deleteSuccess = true;
+                    }
+                }
             }
         }
-        if (!deleteSuccess && lastError) {
-            failed.deletes.push({ legacyId: candidate.legacyId, currentId, error: lastError });
-        }
 
+        if (!deleteSuccess) {
+            failed.deletes.push({ legacyId: targetId, error: lastError });
+        } else {
+            // 删除成功后立即刷新整个布局
+            try {
+                const updatedLayout = await api.getLayout(lid);
+                setCustomBaseline(updatedLayout);
+                const cached = appState.layoutCache.get(lid) || { id: lid, name: '' };
+                cached.segments = updatedLayout.segments;
+                appState.layoutCache.set(lid, cached);
+                baseline = customBaselineByLayoutId.get(lid) || new Map();
+                renderLayout(updatedLayout);
+                console.log(`[save] Refreshed UI after deleting segment ${targetId}`);
+            } catch (e) {
+                console.warn('[save] Failed to refresh after delete, rolling back DOM', e);
+                const segEl = document.querySelector(`.layout-canvas-inner .layout-segment[data-segment-id="${targetId}"]`);
+                if (segEl) {
+                    segEl.remove();
+                    invalidateSegmentsCache();
+                }
+            }
+        }
         await sleep(OPERATION_DELAY_MS);
     }
 
+    const curAfterDeletes = snapshotCanvasSegmentsDev();
+    const curRealAfter = new Map(curAfterDeletes.filter(s => Number.isFinite(s.id) && s.id >= 0).map(s => [s.id, s]));
+    const curTempAfter = curAfterDeletes.filter(s => Number.isFinite(s.id) && s.id < 0);
+
     // ========== 更新 ==========
     const toUpdate = [];
-    for (const [id, s] of curReal.entries()) {
+    for (const [id, s] of curRealAfter.entries()) {
         const b = baseline.get(id);
         if (!b) continue;
         const changed = Number(b.instance) !== Number(s.instance) ||
@@ -858,14 +1198,43 @@ async function commitCanvasEditsToDevice(layoutId) {
         } catch (err) {
             failed.updates.push({ id, error: err });
             console.error(`[save] Update segment ${id} failed:`, err);
+
+            const segEl = document.querySelector(`.layout-canvas-inner .layout-segment[data-segment-id="${id}"]`);
+            if (segEl && b) {
+                setElFromURect(segEl, {
+                    x: dev2nX(b.x),
+                    y: dev2nY(b.y),
+                    width: dev2nW(b.width),
+                    height: dev2nH(b.height),
+                });
+                if (Number(b.instance) !== Number(s.instance)) {
+                    segEl.setAttribute('data-instance-id', String(b.instance));
+                    segEl.classList.remove('blue', 'gray');
+                    segEl.classList.add(b.instance % 2 === 0 ? 'blue' : 'gray');
+                    const labelDiv = segEl.querySelector(':scope > div');
+                    if (labelDiv) {
+                        labelDiv.innerHTML = getInstanceName(b.instance);
+                    }
+                }
+            }
+
+            const status = getHttpStatusFromError(err);
+            if (status === 404) {
+                baseline.delete(id);
+                console.log(`[save] Removed segment ${id} from baseline due to 404`);
+                if (segEl) {
+                    segEl.remove();
+                    invalidateSegmentsCache();
+                }
+            }
         }
         await sleep(OPERATION_DELAY_MS);
     }
 
     // ========== 添加 ==========
-    console.log(`[save] Segments to add: ${curTemp.length}`);
-    for (let i = 0; i < curTemp.length; i++) {
-        const s = curTemp[i];
+    console.log(`[save] Segments to add: ${curTempAfter.length}`);
+    for (let i = 0; i < curTempAfter.length; i++) {
+        const s = curTempAfter[i];
         try {
             console.log(`[save] Adding segment: instance=${s.instance}, rect=${s.x},${s.y},${s.width},${s.height}`);
             const res = await withRetry(() => api.addSegment(lid, {
@@ -895,55 +1264,10 @@ async function commitCanvasEditsToDevice(layoutId) {
         await sleep(OPERATION_DELAY_MS);
     }
 
-    // ========== 完全重绘画布（基于最终设备布局 + 临时段） ==========
-    try {
+     // ========== 更新基线并强制刷新画布（使用提交后的坐标，避免设备修正） ==========
+     try {
+        // 重新拉取设备数据作为可靠的基线，但不直接用于渲染
         const finalDeviceLayout = await api.getLayout(lid);
-        
-        // 保留所有临时段（其 data-segment-id 为负数）
-        const tempSegments = getAllSegments().filter(seg => {
-            const id = parseInt(seg.getAttribute('data-segment-id'), 10);
-            return id < 0;
-        }).map(seg => ({
-            el: seg,
-            instance: parseInt(seg.getAttribute('data-instance-id'), 10),
-            uRect: getURectFromEl(seg),
-        }));
-
-        // 清空画布
-        const canvasInner = $.get('.layout-canvas-inner');
-        while (canvasInner.firstChild) canvasInner.removeChild(canvasInner.firstChild);
-
-        // 重新渲染设备返回的段
-        const renderer = ensureLayoutCanvasRenderer();
-        finalDeviceLayout.segments.forEach(seg => {
-            const segmentEl = buildSegmentElement({
-                segmentId: seg.id,
-                instanceId: seg.instance,
-                instanceName: getInstanceName(seg.instance),
-                uRect: normalizeSegmentRect(seg),
-                selected: false,
-            });
-            canvasInner.appendChild(segmentEl);
-        });
-
-        // 重新渲染临时段（保持其负数ID）
-        tempSegments.forEach(({ el, instance, uRect }) => {
-            const oldId = parseInt(el.getAttribute('data-segment-id'), 10);
-            const instanceName = getInstanceName(instance);
-            const segmentEl = buildSegmentElement({
-                segmentId: oldId,  // 保留负数ID
-                instanceId: instance,
-                instanceName,
-                uRect,
-                selected: el.classList.contains('selected'),
-            });
-            canvasInner.appendChild(segmentEl);
-        });
-
-        // 刷新缓存
-        invalidateSegmentsCache();
-        
-        // 更新基线和缓存
         const newBase = new Map();
         finalDeviceLayout.segments.forEach(s => {
             const dev = { x: s.x, y: s.y, width: s.width, height: s.height };
@@ -955,15 +1279,37 @@ async function commitCanvasEditsToDevice(layoutId) {
         cached.segments = finalDeviceLayout.segments;
         appState.layoutCache.set(lid, cached);
 
-        console.log(`[save] Canvas fully rebuilt from device layout.`);
+        // 构建用于渲染的“干净”布局对象，使用画布当前坐标（而非设备返回的可能修正值）
+        const canvasSegments = snapshotCanvasSegmentsDev();
+        const renderSegments = canvasSegments.map(s => ({
+            id: s.id >= 0 ? s.id : s.el.getAttribute('data-segment-id'), // 正数ID或临时ID
+            instance: s.instance,
+            x: dev2nX(s.x),   // 将设备坐标转回归一化，或直接使用画布上的 uRect？
+            y: dev2nY(s.y),
+            width: dev2nW(s.width),
+            height: dev2nH(s.height),
+        })).filter(s => Number.isFinite(s.id));
+
+        // ★ 核心：用画布快照构造临时布局对象，强制画布刷新，且不会产生位移
+        const renderLayoutObj = {
+            id: lid,
+            name: cached.name || '',
+            segments: renderSegments,
+        };
+        // 更新基线到我们提交的坐标（避免下次比较出差异）
+        setCustomBaseline(renderLayoutObj);
+
+        // 强制画布与设备端完全同步（使用我们自己的数据，杜绝设备修正带来的抖动）
+        renderLayout(renderLayoutObj);
+
+        console.log(`[save] Baseline updated, canvas refreshed from local snapshot.`);
     } catch (e) {
-        handleApiError('save.rebuildCanvas', e, {
-            userMessage: 'Failed to refresh canvas after save, please reload manually',
+        handleApiError('save.updateBaseline', e, {
+            userMessage: 'Failed to refresh baseline after save',
             warningDuration: 3000,
         });
     }
 
-    // 处理结果反馈
     if (failed.deletes.length || failed.updates.length) {
         const msg = `Save partially failed: delete errors ${failed.deletes.length}, update errors ${failed.updates.length}. Please check device state.`;
         $.showWarning(msg, 3000, 'warn');
@@ -998,31 +1344,13 @@ function getCanvasSizePx() {
     return { w: 1920, h: 1080 };
 }
 
-function n2pxX(nx) {
-    const { w } = getCanvasSizePx();
-    return nx * w;
-}
-function n2pxY(ny) {
-    const { h } = getCanvasSizePx();
-    return ny * h;
-}
-function n2pxW(nw) {
-    const { w } = getCanvasSizePx();
-    return nw * w;
-}
-function n2pxH(nh) {
-    const { h } = getCanvasSizePx();
-    return nh * h;
-}
+function n2pxX(nx) { const { w } = getCanvasSizePx(); return nx * w; }
+function n2pxY(ny) { const { h } = getCanvasSizePx(); return ny * h; }
+function n2pxW(nw) { const { w } = getCanvasSizePx(); return nw * w; }
+function n2pxH(nh) { const { h } = getCanvasSizePx(); return nh * h; }
 
-function px2nX(px) {
-    const { w } = getCanvasSizePx();
-    return px / w;
-}
-function px2nY(py) {
-    const { h } = getCanvasSizePx();
-    return py / h;
-}
+function px2nX(px) { const { w } = getCanvasSizePx(); return px / w; }
+function px2nY(py) { const { h } = getCanvasSizePx(); return py / h; }
 
 function n2devX(nx) { return nx * DEVICE_W; }
 function n2devY(ny) { return ny * DEVICE_H; }
@@ -1078,12 +1406,11 @@ async function updateSegmentRectSafe(segmentId, uRect, rollbackRect = null) {
     debugLog('updateSegmentRectSafe called:', segmentId, uRect, dev);
 
     try {
-        if (DEFER_PUT_UNTIL_SAVE) {
+        if (!backupLayoutId && DEFER_PUT_UNTIL_SAVE) {
             markCustomDirty();
             return true;
         }
         await new Promise(resolve => setTimeout(resolve, 30));
-
         await api.updateSegment(currentLayoutId, segmentId, dev);
         debugLog('updateSegment success for segment:', segmentId);
         return true;
@@ -1271,6 +1598,7 @@ const viewRouter = viewRouting.createViewRouter({
     resetDragUI,
 });
 function showView(name) {
+    cancelAutoSaveTimer();
     return viewRouter.showView(name);
 }
 
@@ -1352,8 +1680,8 @@ function initChoSwitcher() {
             try {
                 const id = b.getAttribute('data-cho');
                 if (!id) return;
-                await setCho(id);          // 调用 API 切换输出通道
-                await scheduleChoReload();    // 重新加载数据
+                await setCho(id);
+                await scheduleChoReload();
             } catch (err) {
                 handleApiError('choSwitcher.click', err, { userMessage: 'Failed to switch output channel', warningDuration: 2500 });
             }
@@ -1363,8 +1691,7 @@ function initChoSwitcher() {
     applyActiveUI();
 }
 
-async function ensureLayoutsCached() 
-{
+async function ensureLayoutsCached() {
     if (APP_PAUSED) return;
 
     if (!appState.layouts.length) {
@@ -1456,7 +1783,7 @@ async function renderLayoutsPage() {
         if (!grid) return;
         grid.innerHTML = '';
 
-    try {
+        try {
             const active = await api.getActiveLayout();
             appState.activeLayoutId = active.id;
         } catch (e) {
@@ -1467,98 +1794,76 @@ async function renderLayoutsPage() {
             appState.activeLayoutId = null;
         }
 
-    if (!isRenderTokenAlive('layouts', token)) return;
+        if (!isRenderTokenAlive('layouts', token)) return;
 
-    for (const l of appState.layouts) {
-        const detail = appState.layoutCache.get(l.id);
-        const tile = document.createElement('div');
-        tile.className = 'layout-tile';
-        tile.dataset.layoutId = String(l.id);
-        if (l.id === appState.activeLayoutId) tile.classList.add('default');
-        if (appState.selectedLayoutId === l.id) tile.classList.add('selected');
+        for (const l of appState.layouts) {
+            const detail = appState.layoutCache.get(l.id);
+            const tile = document.createElement('div');
+            tile.className = 'layout-tile';
+            tile.dataset.layoutId = String(l.id);
+            if (l.id === appState.activeLayoutId) tile.classList.add('default');
+            if (appState.selectedLayoutId === l.id) tile.classList.add('selected');
 
-        const rawName = (detail && detail.name) || l.name;
-        const displayName = (typeof rawName === 'string' && rawName.trim()) ? rawName.trim() : `Layout #${l.id}`;
-        const name = document.createElement('div');
-        name.className = 'tile-name';
-        name.textContent = displayName;
+            const rawName = (detail && detail.name) || l.name;
+            const displayName = (typeof rawName === 'string' && rawName.trim()) ? rawName.trim() : `Layout #${l.id}`;
+            const name = document.createElement('div');
+            name.className = 'tile-name';
+            name.textContent = displayName;
 
-        const xBtn = document.createElement('button');
-        xBtn.className = 'tile-x';
-        xBtn.textContent = '×';
-        xBtn.title = 'Delete';
-        xBtn.addEventListener('click', async (e) => {
-            e.stopPropagation();
-            if (!appState.layoutsEdit) return;
-            const ok = await ui.confirm(`Delete layout "${displayName}"?`, { title: 'Delete layout', okText: 'Delete', cancelText: 'Cancel' });
-            if (!ok) return;
-            await api.deleteLayout(l.id);
-            appState.layouts = appState.layouts.filter(x => x.id !== l.id);
-            appState.layoutCache.delete(l.id);
-            if (appState.selectedLayoutId === l.id) appState.selectedLayoutId = null;
-            await renderLayoutsPage();
-        });
+            const xBtn = document.createElement('button');
+            xBtn.className = 'tile-x';
+            xBtn.textContent = '×';
+            xBtn.title = 'Delete';
+            xBtn.addEventListener('click', async (e) => {
+                e.stopPropagation();
+                if (!appState.layoutsEdit) return;
+                const ok = await ui.confirm(`Delete layout "${displayName}"?`, { title: 'Delete layout', okText: 'Delete', cancelText: 'Cancel' });
+                if (!ok) return;
+                await api.deleteLayout(l.id);
+                appState.layouts = appState.layouts.filter(x => x.id !== l.id);
+                appState.layoutCache.delete(l.id);
+                if (appState.selectedLayoutId === l.id) appState.selectedLayoutId = null;
+                await renderLayoutsPage();
+            });
 
-        const setDefault = document.createElement('div');
-        setDefault.className = 'set-default';
-        setDefault.innerHTML = `<input type="checkbox" ${l.id === appState.activeLayoutId ? 'checked' : ''} /> <span>Set as default</span>`;
-        setDefault.querySelector('input').addEventListener('change', async (e) => {
-            e.stopPropagation();
-            await applyLayoutAsActive(l.id);
-        });
+            const setDefault = document.createElement('div');
+            setDefault.className = 'set-default';
+            setDefault.innerHTML = `<input type="checkbox" ${l.id === appState.activeLayoutId ? 'checked' : ''} /> <span>Set as default</span>`;
+            setDefault.querySelector('input').addEventListener('change', async (e) => {
+                e.stopPropagation();
+                await applyLayoutAsActive(l.id);
+            });
 
-        const idbar = document.createElement('div');
-        idbar.className = 'tile-idbar';
-        idbar.innerHTML = `
-                    <div class="tile-active-mark" title="Active">
-                        <svg viewBox="0 0 24 24" aria-hidden="true">
-                            <path d="M9 16.2L4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4L9 16.2z"></path>
-                        </svg>
-                    </div>
-                    <div class="tile-idtext">#${l.id}</div>
-                `;
+            const idbar = document.createElement('div');
+            idbar.className = 'tile-idbar';
+            idbar.innerHTML = `
+                <div class="tile-active-mark" title="Active">
+                    <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M9 16.2L4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4L9 16.2z"></path>
+                    </svg>
+                </div>
+                <div class="tile-idtext">#${l.id}</div>
+            `;
 
-        tile.appendChild(xBtn);
-        tile.appendChild(idbar);
-        tile.appendChild(name);
-        tile.appendChild(createThumbFromLayout(detail));
-        tile.appendChild(setDefault);
+            tile.appendChild(xBtn);
+            tile.appendChild(idbar);
+            tile.appendChild(name);
+            tile.appendChild(createThumbFromLayout(detail));
+            tile.appendChild(setDefault);
 
-        tile.addEventListener('click', async () => {
-            appState.selectedLayoutId = l.id;
-            if (!appState.layoutsEdit) {
-                // 不再自动激活，仅进入编辑视图
-                currentLayoutId = l.id;
-                const cached = appState.layoutCache.get(l.id);
-                await enterCustomView({ skipTemplatesRefresh: true });
-                if (canUseCachedLayoutForCanvas(cached)) {
-                    renderLayout(cached);
+            tile.addEventListener('click', async () => {
+                appState.selectedLayoutId = l.id;
+                if (!appState.layoutsEdit) {
+                    await enterLayoutWithBackup(l.id);
+                    return;
                 }
-                setTimeout(() => { scheduleTemplatesRefresh(); }, 0);
-                const expectedLayoutId = Number(l.id);
-                const reqToken = nextLayoutDetailReqToken();
-                api.getLayout(l.id).then((layout) => {
-                    if (!isLatestLayoutDetailReqToken(reqToken)) return;
-                    appState.layoutCache.set(l.id, layout);
-                    if (appState.view === 'custom' && Number(currentLayoutId) === expectedLayoutId) {
-                        renderLayout(layout);
-                        scheduleTemplatesRefresh();
-                    }
-                }).catch((e) => {
-                    handleApiError('layoutTile.getLayout', e, {
-                        showUserWarning: false,
-                        logLevel: 'warn',
-                    });
-                });
-                return;
-            }
-            await renderLayoutsPage();
-        });
+                await renderLayoutsPage();
+            });
 
-        grid.appendChild(tile);
-    }
-    debugPerf('renderLayoutsPage', t0);
-    debugStateSnapshot('renderLayoutsPage');
+            grid.appendChild(tile);
+        }
+        debugPerf('renderLayoutsPage', t0);
+        debugStateSnapshot('renderLayoutsPage');
     });
 }
 
@@ -1594,35 +1899,20 @@ async function renderLayoutsTemplatesList() {
             item.appendChild(thumb);
 
             item.addEventListener('click', async () => {
-                // 不再自动激活，仅切换当前布局
-                currentLayoutId = l.id;
-                const cached = appState.layoutCache.get(l.id);
-                if (canUseCachedLayoutForCanvas(cached)) {
-                    renderLayout(cached);
-                    scheduleTemplatesRefresh();
-                }
-                const expectedLayoutId = Number(l.id);
-                const reqToken = nextLayoutDetailReqToken();
-                api.getLayout(l.id).then((layout) => {
-                    if (!isLatestLayoutDetailReqToken(reqToken)) return;
-                    appState.layoutCache.set(l.id, layout);
-                    if (appState.view === 'custom' && Number(currentLayoutId) === expectedLayoutId) {
-                        renderLayout(layout);
-                        scheduleTemplatesRefresh();
-                    }
-                }).catch((e) => {
-                    handleApiError('templatesList.getLayout', e, {
-                        showUserWarning: false,
-                        logLevel: 'warn',
-                    });
-                });
+                await enterLayoutWithBackup(l.id);
             });
 
             list.appendChild(item);
         }
+
+        if (appState.view === 'custom' && currentLayoutId) {
+            setTimeout(() => scrollToLayoutInSidebar(currentLayoutId), 50);
+        }
+
         debugPerf('renderLayoutsTemplatesList', t0);
     });
 }
+
 const scheduleTemplatesRefresh = debounce(() => {
     renderLayoutsTemplatesList().catch((e) => {
         debugWarn('[templates.refresh.debounced] failed:', e);
@@ -1734,10 +2024,8 @@ async function renderMatchingPage() {
 
                 tile.addEventListener('click', async () => {
                     appState.matchingSelectedId = m.id;
-                    // 不再自动激活，仅选中高亮
-                    renderMatchingPage();
+                    await enterLayoutWithBackup(m.id);
                 });
-
                 grid.appendChild(tile);
             }
         }
@@ -2107,6 +2395,7 @@ function createSettingsButton() {
     document.body.appendChild(btn);
 }
 
+// ========== 设置面板 ==========
 function showSettingsDialog() {
     const { host, port } = parseHostPortFromBase(currentApiBase);
     const ipParts = host.split('.');
@@ -2116,8 +2405,7 @@ function showSettingsDialog() {
     const part4 = ipParts[3] || '';
 
     const defaultSubnet = '255.255.255.0';
-    let savedSubnet = localStorage.getItem('ldSubnetMask');
-    if (!savedSubnet) savedSubnet = defaultSubnet;
+    let savedSubnet = localStorage.getItem('ldSubnetMask') || defaultSubnet;
     const subnetParts = savedSubnet.split('.');
     const defSubnet1 = subnetParts[0] || '255';
     const defSubnet2 = subnetParts[1] || '255';
@@ -2139,8 +2427,11 @@ function showSettingsDialog() {
     `;
 
     panel.innerHTML = `
-        <div style="font-size: 22px; font-weight: 700; margin-bottom: 20px; color: #fff; text-align: center; letter-spacing: 0.5px;">
+        <div style="font-size: 22px; font-weight: 700; margin-bottom: 6px; color: #fff; text-align: center; letter-spacing: 0.5px;">
              Configure IP Address
+        </div>
+        <div style="font-size: 14px; color: rgba(255,255,255,0.5); margin-bottom: 20px; text-align: center;">
+            Version ${APP_VERSION}
         </div>
 
         <!-- IP 地址 -->
@@ -2177,7 +2468,7 @@ function showSettingsDialog() {
             <input type="text" id="settings-port" class="port-input" style="width: 140px; padding: 14px; font-size: 22px; text-align: center; background: #111217; border: 1px solid rgba(255,255,255,0.2); border-radius: 14px; color: #fff; outline: none;" value="${escapeHtml(port)}" placeholder="8081" readonly>
         </div>
 
-        <!-- 自定义数字键盘 (美化版) -->
+        <!-- 自定义数字键盘 -->
         <div style="background: rgba(0,0,0,0.2); border-radius: 24px; padding: 16px 10px; margin-top: 8px;">
             <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px;">
                 ${[1,2,3,4,5,6,7,8,9].map(n => `
@@ -2270,7 +2561,6 @@ function showSettingsDialog() {
     overlay.appendChild(panel);
     document.body.appendChild(overlay);
 
-    // 获取所有输入框
     const ipInputs = [
         panel.querySelector('#settings-ip1'),
         panel.querySelector('#settings-ip2'),
@@ -2288,7 +2578,6 @@ function showSettingsDialog() {
     const allInputs = [...ipInputs, ...subnetInputs, portInput];
     let activeInput = ipInputs[0];
 
-    // 移除只读属性，禁止系统键盘
     allInputs.forEach(input => {
         input.removeAttribute('readonly');
         input.setAttribute('inputmode', 'none');
@@ -2310,7 +2599,6 @@ function showSettingsDialog() {
         }, { passive: false });
     });
 
-    // 数字键盘按钮交互与悬停效果
     const numpadBtns = panel.querySelectorAll('.numpad-btn');
     numpadBtns.forEach(btn => {
         btn.addEventListener('click', (e) => {
@@ -2334,7 +2622,6 @@ function showSettingsDialog() {
             }
         });
 
-        // 简单的触摸反馈
         btn.addEventListener('touchstart', () => {
             btn.style.transform = 'scale(0.96)';
             btn.style.opacity = '0.8';
@@ -2355,7 +2642,6 @@ function showSettingsDialog() {
     const saveBtn = panel.querySelector('.save-btn');
 
     cancelBtn.addEventListener('click', closeDialog);
-    // 点击遮罩关闭
     overlay.addEventListener('click', (e) => {
         if (e.target === overlay) closeDialog();
     });
@@ -2406,12 +2692,12 @@ function showSettingsDialog() {
         await updateApiBase(newBase);
     });
 
-    // 激活第一个输入框
     setTimeout(() => {
         ipInputs[0].focus();
         ipInputs[0].style.border = '3px solid #2aa9ff';
     }, 50);
 }
+
 function escapeHtml(str) {
     if (!str) return '';
     return str.replace(/[&<>]/g, function(m) {
@@ -2421,14 +2707,13 @@ function escapeHtml(str) {
         return m;
     });
 }
-// ========== 设置按钮 UI 结束 ==========
 
+// ========== 初始化 ==========
 document.addEventListener('DOMContentLoaded', async () => {
     setupEventListeners();
     initChoSwitcher();
-    createSettingsButton();   // 添加设置按钮
+    createSettingsButton();
 
-    // 获取当前输出通道
     const cho = await getCurrentCho();
     if (cho) {
         choState.cho = cho;
@@ -2449,46 +2734,31 @@ const connectionStatusUI = (() => {
     let el = null;
     const ensure = () => {
         if (el && el.isConnected) return el;
-        // 如果已存在但不在 DOM 中，重新创建
         if (el && !el.isConnected) el = null;
         if (el) return el;
 
         el = document.createElement('div');
         el.className = 'conn-status-indicator';
-        // 设置默认样式（橙色，未连接）
         el.style.backgroundColor = '#ff9800';
         el.title = 'Connection: not ready';
         document.body.appendChild(el);
         return el;
     };
 
-  const update = (state, context = {}) => {
+    const update = (state, context = {}) => {
         const node = ensure();
-        // 根据状态决定颜色：ready -> 绿色，其他状态（idle, connecting, retrying, failed）-> 橙色
         const isReady = (state === 'ready');
         const color = isReady ? '#4caf50' : '#ff9800';
         node.style.backgroundColor = color;
 
-        // 设置 title 提示详细状态
         let statusText = '';
         switch (state) {
-            case 'ready':
-                statusText = 'Device connected';
-                break;
-            case 'connecting':
-                statusText = `Connecting (attempt ${context.attempt || 1})`;
-                break;
-            case 'retrying':
-                statusText = 'Retrying connection...';
-                break;
-            case 'failed':
-                statusText = 'Connection failed';
-                break;
-            case 'idle':
-                statusText = 'Connection not started';
-                break;
-            default:
-                statusText = 'Unknown state';
+            case 'ready': statusText = 'Device connected'; break;
+            case 'connecting': statusText = `Connecting (attempt ${context.attempt || 1})`; break;
+            case 'retrying': statusText = 'Retrying connection...'; break;
+            case 'failed': statusText = 'Connection failed'; break;
+            case 'idle': statusText = 'Connection not started'; break;
+            default: statusText = 'Unknown state';
         }
         node.title = statusText;
     };
@@ -2516,6 +2786,7 @@ const connectionInitializer = connectionInit.createConnectionInitializer({
         debugLog('[connection.state]', state);
     },
 });
+
 async function initLayouts() {
     return await connectionInitializer.initLayouts();
 }
@@ -2544,9 +2815,11 @@ function ensureLayoutCanvasRenderer() {
     });
     return layoutCanvasRenderer;
 }
+
 function buildSegmentElement(params) {
     return ensureLayoutCanvasRenderer().buildSegmentElement(params);
 }
+
 function renderLayout(layout) {
     return ensureLayoutCanvasRenderer().renderLayout(layout);
 }
@@ -2555,7 +2828,6 @@ function setupEventListeners() {
     if (listenersBound) return;
     listenersBound = true;
 
-    // 右上角退出按钮
     const exitBtn = $.id('exitBtn');
     if (exitBtn) {
         exitBtn.addEventListener('click', () => {
@@ -2570,7 +2842,6 @@ function setupEventListeners() {
         });
     }
 
-    // 顶部标签切换（使用事件委托）
     const topNav = $.get('.top-nav');
     if (topNav) {
         topNav.addEventListener('click', async (e) => {
@@ -2583,6 +2854,7 @@ function setupEventListeners() {
 
                 const name = tab.textContent.trim();
                 if (name === 'Layouts') {
+                    await exitCurrentLayout();
                     showView('layouts');
                     await renderLayoutsPage();
                 } else if (name === 'Custom') {
@@ -2596,10 +2868,8 @@ function setupEventListeners() {
         });
     }
 
-    // Custom 左上角输出通道切换（cho 1/2/3）
-    initChoSwitcher(); // 此函数内部有事件监听，但已用 try/catch 包裹？稍后修改 initChoSwitcher
+    initChoSwitcher();
     
-    // s1：编辑模式/添加布局
     const editBtn = $.id('layoutsEditBtn');
     if (editBtn) {
         editBtn.addEventListener('click', async () => {
@@ -2628,7 +2898,6 @@ function setupEventListeners() {
         });
     }
 
-    // s2：返回/清空/查看结果
     const filtersBack = $.id('filtersBackBtn');
     if (filtersBack) {
         filtersBack.addEventListener('click', async () => {
@@ -2663,7 +2932,6 @@ function setupEventListeners() {
         });
     }
 
-    // s3：返回/激活
     const matchingBack = $.id('matchingBackBtn');
     if (matchingBack) {
         matchingBack.addEventListener('click', async () => {
@@ -2675,23 +2943,8 @@ function setupEventListeners() {
             }
         });
     }
-    const matchingSave = $.id('matchingSaveBtn');
-    if (matchingSave) {
-        matchingSave.addEventListener('click', async () => {
-            try {
-                if (!Number.isFinite(appState.matchingSelectedId)) {
-                    await ui.alert('Please select a layout', { title: 'Notice' });
-                    return;
-                }
-                await applyLayoutAsActive(appState.matchingSelectedId);
-            } catch (err) {
-                handleApiError('matchingSave.click', err, { userMessage: 'Activation failed', warningDuration: 2500 });
-            }
-        });
-    }
-    
-    // Inputs / Toolbar
-    setupInputDragListeners(); // 此函数内部有事件监听，已修改
+
+    setupInputDragListeners();
 
     const inputSources = $.id('inputSources');
     const scrollLeft = $.id('inputsScrollLeft');
@@ -2702,7 +2955,7 @@ function setupEventListeners() {
                 const step = Math.max(160, Math.round(inputSources.clientWidth * 0.7));
                 inputSources.scrollBy({ left: -step, behavior: 'smooth' });
             } catch (err) {
-                console.error('Scroll left error:', err); // 同步错误仅打印日志
+                console.error('Scroll left error:', err);
             }
         });
     }
@@ -2731,7 +2984,6 @@ function setupEventListeners() {
         }, { passive: false });
     }
     
-    // 画布点击 - 取消选择（点击内框空白处）
     const canvasInnerForSelect = $.get('.layout-canvas-inner');
     if (canvasInnerForSelect) {
         canvasInnerForSelect.addEventListener('click', (e) => {
@@ -2745,7 +2997,6 @@ function setupEventListeners() {
         });
     }
     
-    // 工具栏按钮
     document.querySelectorAll('.control-btn').forEach(btn => {
         btn.addEventListener('click', async () => {
             try {
@@ -2764,31 +3015,24 @@ function setupEventListeners() {
             }
         });
     });
-    // Custom Save
+
     const saveBtn = $.get('.view-custom .save-circle[data-action="save"]');
     if (saveBtn) {
         saveBtn.addEventListener('click', async () => {
             try {
-                await saveCurrentLayout();
+                if (backupLayoutId) {
+                    hasManuallySaved = true;
+                    $.showWarning('Layout saved, backup will be discarded on exit', 1500, 'success');
+                } else {
+                    await saveCurrentLayout();
+                }
             } catch (err) {
                 handleApiError('saveBtn.click', err, { userMessage: 'Save failed', warningDuration: 2500 });
             }
         });
     }
 
-    const activeBtn = $.get('.view-custom .save-circle[data-action="activate"]');
-    if (activeBtn) {
-        activeBtn.addEventListener('click', async () => {
-            try {
-                await applyLayoutAsActive(currentLayoutId);
-            } catch (err) {
-                handleApiError('activeBtn.click', err, { userMessage: 'Activation failed', warningDuration: 2500 });
-            }
-        });
-    }
-    
-    // 全局鼠标事件
-    document.addEventListener('pointermove', handleMouseMove); // 同步，无需包裹
+    document.addEventListener('pointermove', handleMouseMove);
     document.addEventListener('pointerup', async (e) => {
         try {
             await handleMouseUp(e);
@@ -2803,7 +3047,7 @@ function setupEventListeners() {
             handleApiError('global.pointercancel', err, { userMessage: 'Drag operation failed', warningDuration: 2500 });
         }
     });
-    document.addEventListener('mousemove', handleMouseMove); // 同步，无需包裹
+    document.addEventListener('mousemove', handleMouseMove);
     document.addEventListener('mouseup', async (e) => {
         try {
             await handleMouseUp(e);
@@ -2812,21 +3056,18 @@ function setupEventListeners() {
         }
     });
     
-    // 画布拖放事件
     const canvas = $.get('.layout-canvas-inner');
     if (canvas) {
         canvas.addEventListener('dragover', (e) => {
-            e.preventDefault(); // 必须阻止默认行为才能触发drop
+            e.preventDefault();
         });
-        canvas.addEventListener('drop', handleDrop); // handleDrop 是同步的
+        canvas.addEventListener('drop', handleDrop);
     }
 
-    // 窗口 resize 时刷新画布尺寸缓存
     window.addEventListener('resize', debounce(() => {
         if (dragState.isDragging) {
             refreshDragCanvasMetrics();
         }
-        // 重新计算所有段的位置（像素）
         $.all('.layout-canvas-inner .layout-segment').forEach(seg => {
             setElFromURect(seg, getURectFromEl(seg));
         });
@@ -2868,6 +3109,7 @@ function ensureDragDropController() {
     });
     return dragDropController;
 }
+
 function ensureSegmentEditorController() {
     if (segmentEditorController) return segmentEditorController;
     const layoutCanvas = window.LayoutCanvas;
@@ -2899,120 +3141,68 @@ function ensureSegmentEditorController() {
     });
     return segmentEditorController;
 }
+
 function createDragPreview(sourceElement) {
     return ensureDragDropController().createDragPreview(sourceElement);
 }
+
 function computeDropPlacement(clientX, clientY) {
     return ensureDragDropController().computeDropPlacement(clientX, clientY);
 }
+
 function handleMouseMove(e) {
     return ensureDragDropController().handleMouseMove(e);
 }
+
 async function handleMouseUp(e) {
     return await ensureDragDropController().handleMouseUp(e);
 }
+
 function handleDrop(e) {
     return ensureDragDropController().handleDrop(e);
 }
 
-
-/**
- * 在画布创建新段，并根据模式决定是否立即提交设备。
- * @param {number} x 画布像素 x。
- * @param {number} y 画布像素 y。
- * @param {string} sourceText 展示文本。
- * @param {number} instanceId 来源实例 ID。
- * @param {{ux:number,uy:number,w:number,h:number}=} preset 预设归一化位置/尺寸。
- */
 async function createNewSegment(x, y, sourceText, instanceId, preset) {
     return await ensureSegmentEditorController().createNewSegment(x, y, sourceText, instanceId, preset);
 }
 
-/**
- * 删除当前选中段。
- */
 async function deleteSelectedSegment() {
     return await ensureSegmentEditorController().deleteSelectedSegment();
 }
 
-/**
- * 复制当前选中段，并自动寻找可放置位置。
- */
 async function duplicateSelectedSegment() {
     return await ensureSegmentEditorController().duplicateSelectedSegment();
 }
 
-// 以下函数用于 applyTemplate 中获取已排序的 segments
 function getSegmentsSorted() {
     return getAllSegments()
         .sort((a, b) => (a.offsetTop - b.offsetTop) || (a.offsetLeft - b.offsetLeft));
 }
 
-/**
- * 保存当前布局改动（不激活）。
- */
 async function saveCurrentLayout() {
     return await runSingleFlight('saveCurrentLayout', async () => {
         const t0 = nowMs();
+        cancelAutoSaveTimer();
         if (DEFER_PUT_UNTIL_SAVE && appState.customDirty) {
             await commitCanvasEditsToDevice(currentLayoutId);
             $.showWarning('Layout saved to device (not activated)', 1800, 'success');
-            // 刷新左侧布局预览
             await renderLayoutsTemplatesList();
         }
         debugPerf('saveCurrentLayout', t0);
     });
 }
 
-/**
- * 将布局设置为活动布局并回读校验。
- * @param {number} layoutId 布局 ID。
- */
-async function applyLayoutAsActive(layoutId) {
-    if (!Number.isFinite(layoutId)) return;
-    return await runSingleFlight('applyLayoutAsActive', async () => {
-        try {
-            await api.setActiveLayout(layoutId);
-        } catch (e) {
-            // 关键：如果激活失败，必须明确提示，否则看起来像“Save 没生效”
-            handleApiError('layout.activate', e, {
-                userMessage: 'Activation failed: device rejected or auth failed',
-                warningDuration: 2500,
-            });
-            throw e;
-        }
-
-        // 立即校验一次（避免设备返回 200 但实际未切换）
-        try {
-            const active = await api.getActiveLayout();
-            appState.activeLayoutId = active.id;
-            if (Number(active.id) !== Number(layoutId)) {
-                $.showWarning(`Activation did not take effect: current active layout is #${active.id}`);
-            } else {
-                $.showWarning('Layout activated', 2000, 'success');
-            }
-        } catch (e) {
-            // 如果校验失败：不要假装成功，只提示“已请求激活但无法校验”
-            appState.activeLayoutId = layoutId;
-            handleApiError('layout.activate.verify', e, {
-                userMessage: 'Activation requested, but cannot verify current active layout',
-                warningDuration: 2500,
-                logLevel: 'warn',
-            });
-        }
-
-        // 以“实际活动布局”为准，避免状态漂移
-        if (Number.isFinite(appState.activeLayoutId)) {
-            currentLayoutId = appState.activeLayoutId;
-        } else {
-            currentLayoutId = layoutId;
-        }
-
-        // 同步刷新预览（数据已在 save 时写入 layoutCache，但需要重绘列表/缩略图）
-        if (appState.view === 'custom') {
-            await renderLayoutsTemplatesList();
-        } else if (appState.view === 'layouts') {
-            await renderLayoutsPage();
-        }
-    });
+function scrollToLayoutInSidebar(layoutId) {
+    if (!layoutId) return;
+    
+    const container = $.get('.templates-layouts-list');
+    if (!container) return;
+    
+    const targetItem = container.querySelector(`.layout-item[data-layout-id="${layoutId}"]`);
+    if (!targetItem) return;
+    
+    container.querySelectorAll('.layout-item').forEach(item => item.classList.remove('active'));
+    targetItem.classList.add('active');
+    
+    targetItem.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 }
